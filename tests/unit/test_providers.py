@@ -4,11 +4,13 @@ import asyncio
 from datetime import UTC, datetime
 from typing import Any
 
+import httpx
 import pytest
 
 from paperboard.providers import cache
 from paperboard.providers.cache import ProviderRegistry
 from paperboard.providers.clock import ClockProvider
+from paperboard.providers.weather import WeatherProvider
 
 
 async def test_clock_localizes_injected_time_and_tracks_health() -> None:
@@ -91,3 +93,85 @@ async def test_refresh_all_is_concurrent_and_isolates_errors() -> None:
     assert results["probe"].status.ok
     assert results["failing"].stale and results["failing"].data is None
     assert registry.collect_data() == {"probe": {"ready": True}}
+
+
+async def test_open_meteo_contract_and_upcoming_hours() -> None:
+    def forecast(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET"
+        assert str(request.url.copy_with(query=None)) == "https://api.open-meteo.com/v1/forecast"
+        assert request.extensions["timeout"]["read"] == 10.0
+        assert dict(request.url.params) == {
+            "latitude": "22.3364",
+            "longitude": "114.2655",
+            "timezone": "Asia/Hong_Kong",
+            "current": "temperature_2m,apparent_temperature,relative_humidity_2m,"
+            "wind_speed_10m,weather_code,precipitation",
+            "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+            "hourly": "temperature_2m,precipitation_probability",
+            "forecast_days": "1",
+        }
+        return httpx.Response(
+            200,
+            json={
+                "current": {
+                    "time": "2026-12-22T14:15",
+                    "temperature_2m": 23.5,
+                    "apparent_temperature": 25,
+                    "relative_humidity_2m": 70,
+                    "wind_speed_10m": 10,
+                    "weather_code": 61,
+                    "precipitation": 0,
+                },
+                "daily": {
+                    "temperature_2m_max": [26],
+                    "temperature_2m_min": [20],
+                    "precipitation_probability_max": [60],
+                },
+                "hourly": {
+                    "time": [f"2026-12-22T{h}:00" for h in range(14, 23)],
+                    "temperature_2m": [23, 24, None, 23, 22, 21, 20, 20, 19],
+                    "precipitation_probability": [10, 0],
+                },
+            },
+        )
+
+    data = await WeatherProvider(transport=httpx.MockTransport(forecast)).fetch()
+    assert data == {
+        "location": "HKUST Clear Water Bay",
+        "temperature_c": 23.5,
+        "apparent_c": 25.0,
+        "humidity_pct": 70,
+        "wind_kmh": 10.0,
+        "weather_code": 61,
+        "condition": "Rain",
+        "high_c": 26.0,
+        "low_c": 20.0,
+        "rain_prob_pct": 60,
+        "precipitation_mm": 0.0,
+        "updated_at": "2026-12-22T14:15:00+08:00",
+        "hourly": [
+            {"time": f"{h}:00", "temp_c": t, "rain_prob_pct": 0 if h == 15 else None}
+            for h, t in zip([15, 17, 18, 19, 20, 21], [24, 23, 22, 21, 20, 20], strict=True)
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("code", "label"),
+    [
+        (0, "Clear"),
+        (2, "Partly cloudy"),
+        (3, "Overcast"),
+        (56, "Drizzle"),
+        (82, "Showers"),
+        (99, "Thunderstorm"),
+        (100, "Unknown"),
+    ],
+)
+async def test_weather_optional_fields(code: int, label: str) -> None:
+    transport = httpx.MockTransport(
+        lambda _: httpx.Response(200, json={"current": {"temperature_2m": 0, "weather_code": code}})
+    )
+    data = await WeatherProvider(transport=transport).fetch()
+    assert data["condition"] == label and data["hourly"] == []
+    assert data["apparent_c"] is None and data["rain_prob_pct"] is None
