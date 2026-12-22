@@ -21,6 +21,7 @@ class TemporaryOverride(BaseModel):
 
 class RuntimeState(BaseModel):
     model_config = ConfigDict(frozen=True)
+    display_rotation: Literal[0, 180] | None = None
     schedule_mode: Literal["automatic", "manual"] = "automatic"
     manual_scene: str | None = None
     temporary_override: TemporaryOverride | None = None

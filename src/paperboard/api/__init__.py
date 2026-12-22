@@ -52,6 +52,7 @@ class Manual(ControlModel):
 
 
 class Intervals(ControlModel):
+    rotation: Literal[0, 180] | None = None
     min_refresh_interval_seconds: int | None = None
     default_refresh_interval_seconds: int | None = None
 
