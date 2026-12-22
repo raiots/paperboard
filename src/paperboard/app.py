@@ -14,7 +14,7 @@ from paperboard import __version__
 from paperboard.config import AppConfig, load_config
 from paperboard.contracts import DisplayDriver, DisplayMode
 from paperboard.core.pipeline import DisplayPipeline, DisplayResult
-from paperboard.drivers.virtual import VirtualDisplay
+from paperboard.drivers import create_display_driver
 from paperboard.renderer.test_card import render_welcome_frame
 
 
@@ -27,7 +27,7 @@ def create_app(config: AppConfig | None = None, driver: DisplayDriver | None = N
     app_config = config or load_config()
     display = app_config.display
     if driver is None:
-        driver = VirtualDisplay((display.width, display.height), display.preview_path)
+        driver = create_display_driver(display)
     pipeline = DisplayPipeline(driver, display.min_refresh_interval_seconds)
 
     @asynccontextmanager

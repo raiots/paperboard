@@ -127,3 +127,12 @@ def test_failed_driver_keeps_api_online() -> None:
         assert client.get("/api/v1/status").json()["last_error"] == "write failed"
         assert client.post("/api/v1/refresh").json()["status"] == "error"
         assert client.get("/health").status_code == 200
+
+
+def test_waveshare_config_builds_hardware_driver_lazily() -> None:
+    config = AppConfig(display=DisplayConfig(mode=DisplayMode.WAVESHARE))
+    with TestClient(create_app(config)) as client:
+        status = client.get("/api/v1/status").json()
+        assert status["mode"] == "waveshare"
+        assert status["preview_available"] is False
+        assert client.get("/api/v1/preview").status_code == 404
