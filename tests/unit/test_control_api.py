@@ -46,7 +46,7 @@ def test_manual_preview_and_providers(tmp_path: Path) -> None:
         assert registry.refreshed
         assert client.get(API + "/providers").json()[0]["ok"]
         data = client.get(API + "/scenes").json()
-        assert len(data["scenes"]) == 6
+        assert len(data["scenes"]) == 8
         assert data["effective_scene"] == "overview"
         assert not data["temporary_active"]
         result = client.post(API + "/scene", json=dict(scene="tasks", refresh=False)).json()
