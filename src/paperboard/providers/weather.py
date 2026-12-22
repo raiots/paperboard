@@ -1,5 +1,6 @@
 """Open-Meteo current conditions and one-day forecast."""
 
+import asyncio
 from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -93,7 +94,10 @@ class WeatherProvider(TrackedProvider):
         }
 
     async def _fetch(self) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
+        async with (
+            asyncio.timeout(self._timeout),
+            httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client,
+        ):
             response = await client.get(_URL, params=self._params)
             response.raise_for_status()
             payload = response.json()

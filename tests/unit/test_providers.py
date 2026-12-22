@@ -443,3 +443,31 @@ async def test_factory_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     data = registry.collect_data()
     assert data["clock"]["timezone"] == "UTC"
     assert len(data["vikunja"]["tasks"]) == 1
+
+
+async def test_weather_timeout_and_invalid_payload_preserve_last_forecast() -> None:
+    calls = 0
+
+    async def forecast(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            await asyncio.Event().wait()
+        if calls == 3:
+            return httpx.Response(200, json={"current": {"weather_code": 0}})
+        return httpx.Response(200, json={"current": {"temperature_2m": 22, "weather_code": 0}})
+
+    weather = WeatherProvider(timeout_seconds=0.05, transport=httpx.MockTransport(forecast))
+    registry = ProviderRegistry()
+    registry.register(weather)
+    registry.register(ClockProvider())
+    first = await registry.refresh("weather")
+    assert first.status.ok
+    async with asyncio.timeout(2):
+        for message in ("Request timed out", "Fetch failed"):
+            results = await registry.refresh_all(force=True)
+            assert results["clock"].status.ok
+            failed = results["weather"]
+            assert failed.status.message == message and failed.stale
+            assert failed.fetched_at == first.fetched_at and failed.data == first.data
+    assert (await registry.refresh("weather", force=True)).status.ok
