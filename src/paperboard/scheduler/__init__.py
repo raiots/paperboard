@@ -69,6 +69,9 @@ class DisplayController:
             return self._scheduler
 
     def render(self, selection: Selection) -> Image.Image:
+        return self.render_scene(selection, self.driver.size)
+
+    def render_scene(self, selection: Selection, size: tuple[int, int]) -> Image.Image:
         scene = self.scheduler.registry.get(selection.scene)
         data: dict[str, Any] = {}
         collect = getattr(self.providers, "collect_data", None)
@@ -84,10 +87,10 @@ class DisplayController:
             )
         data["request"] = selection.temporary.payload if selection.temporary else {}
         try:
-            return scene.render(data, self.driver.size)
+            return scene.render(data, size)
         except Exception:
             logging.exception("Scene render failed")
-            return render_welcome_frame(self.driver.size, self.driver.mode.value)
+            return render_welcome_frame(size, self.config.display.mode.value)
 
     def start(self) -> None:
         with self.lock:

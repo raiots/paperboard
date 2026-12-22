@@ -67,3 +67,19 @@ class StateStore:
         with self._connection() as db:
             row = db.execute("SELECT path FROM uploads WHERE id=?", (image_id,)).fetchone()
         return Path(row[0]) if row else None
+
+    def list_uploads(self, limit: int = 20) -> list[dict[str, str]]:
+        uploads: list[dict[str, str]] = []
+        with self._connection() as db:
+            rows = db.execute(
+                "SELECT id, filename, created_at, path FROM uploads "
+                "ORDER BY created_at DESC, rowid DESC"
+            )
+            for image_id, filename, created_at, path in rows:
+                if len(uploads) >= limit:
+                    break
+                if Path(path).is_file():
+                    uploads.append(
+                        dict(image_id=image_id, filename=filename, created_at=created_at)
+                    )
+        return uploads

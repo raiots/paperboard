@@ -143,6 +143,8 @@ def _register_status(app: FastAPI, control: DisplayController) -> None:
             resolution=dict(width=driver.size[0], height=driver.size[1]),
             min_refresh_interval_seconds=display.min_refresh_interval_seconds,
             default_refresh_interval_seconds=display.default_refresh_interval_seconds,
+            next_attempt_seconds=max(0, control.next_attempt - time.monotonic()),
+            pending_refresh=control.pending or selection != control.last,
             active_scene=selection.scene,
             scene_state="temporary" if selection.temporary else selection.schedule_mode,
             temporary_expires_at=selection.metadata()["temporary_expires_at"],

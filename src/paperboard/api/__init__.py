@@ -42,6 +42,10 @@ class Display(Timing):
     image_id: str | None = None
 
 
+class SceneEnabled(ControlModel):
+    enabled: bool = Field(strict=True)
+
+
 class Manual(ControlModel):
     scene: str
     refresh: bool = True
