@@ -10,6 +10,7 @@ import pytest
 from paperboard.providers import cache
 from paperboard.providers.cache import ProviderRegistry
 from paperboard.providers.clock import ClockProvider
+from paperboard.providers.vikunja import VikunjaProvider
 from paperboard.providers.weather import WeatherProvider
 
 
@@ -175,3 +176,74 @@ async def test_weather_optional_fields(code: int, label: str) -> None:
     data = await WeatherProvider(transport=transport).fetch()
     assert data["condition"] == label and data["hourly"] == []
     assert data["apparent_c"] is None and data["rain_prob_pct"] is None
+
+
+async def test_vikunja_pagination_order_counts_and_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TEST_TOKEN", "fixture")
+    due = "2001-01-01T00:00:00Z"
+
+    def tasks(request: httpx.Request) -> httpx.Response:
+        assert request.headers["Authorization"] == "Bearer fixture"
+        assert request.method == "GET" and request.url.path == "/api/v1/tasks/all"
+        params = dict(request.url.params)
+        page = params.pop("page", "1")
+        assert params == {
+            "filter_by[]": "done",
+            "filter_value[]": "false",
+            "filter_comparator[]": "equals",
+            "sort_by[]": "due_date",
+            "order_by[]": "asc",
+        }
+        return httpx.Response(
+            200,
+            headers={"x-pagination-total-pages": "2"},
+            json=[
+                {"id": 5, "title": "None", "due_date": None},
+                {"id": 6, "done": True, "due_date": due},
+                {"id": 3, "title": "Low", "priority": 1, "due_date": due},
+                {"id": 4, "title": "Unset", "priority": 5, "due_date": "0001-01-01T00:00:00Z"},
+            ]
+            if page == "1"
+            else [
+                {"id": 2, "title": "High", "priority": 3, "due_date": due},
+                {
+                    "id": 1,
+                    "title": "First",
+                    "priority": 3,
+                    "due_date": "2001-01-01T08:00:00+08:00",
+                    "project": {"title": "PaperBoard"},
+                },
+                {"id": 7, "title": "Future", "due_date": "2999-01-01T00:00:00Z"},
+            ],
+        )
+
+    provider = VikunjaProvider(
+        "https://tasks.test/",
+        token_env="TEST_TOKEN",
+        max_tasks=5,
+        transport=httpx.MockTransport(tasks),
+    )
+    data = await provider.fetch()
+    assert data["total_open"] == 6 and data["overdue_count"] == 3
+    assert [task["id"] for task in data["tasks"]] == [1, 2, 3, 7, 4]
+    assert data["tasks"][0] == {
+        "id": 1,
+        "title": "First",
+        "priority": 3,
+        "due_date": "2001-01-01T08:00:00+08:00",
+        "overdue": True,
+        "done": False,
+        "project": "PaperBoard",
+    }
+    assert data["tasks"][-1]["due_date"] is None and not data["tasks"][-1]["overdue"]
+
+
+async def test_vikunja_unconfigured(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("VIKUNJA_API_TOKEN", raising=False)
+    provider = VikunjaProvider("https://tasks.test")
+    with pytest.raises(RuntimeError, match=r"^Vikunja not configured$"):
+        await provider.fetch()
+    assert not (await provider.health()).ok
+    registry = ProviderRegistry()
+    registry.register(provider)
+    assert (await registry.refresh("vikunja")).status.message == "Not configured"
