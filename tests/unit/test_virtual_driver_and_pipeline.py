@@ -167,6 +167,23 @@ def test_failed_physical_sleep_preserves_safety_window() -> None:
     assert driver.events == ["initialize", "display", "sleep"]
 
 
+def test_rotation_refreshes_identical_frame_after_cooldown_without_flipping_preview() -> None:
+    driver = FakeDriver(DisplayMode.WAVESHARE)
+    tick = 0.0
+    pipeline = DisplayPipeline(driver, 180, lambda: tick)
+    frame = Image.new("RGB", driver.size, "white")
+    frame.putpixel((0, 0), (255, 0, 0))
+    assert pipeline.submit_frame(frame).status == "displayed"
+    preview = pipeline.preview()
+    pipeline.set_rotation(180)
+    assert pipeline.submit_frame(frame).status == "rate_limited"
+    tick = 180.0
+    assert pipeline.submit_frame(frame).status == "displayed"
+    assert pipeline.preview() == preview
+    assert pipeline.submit_frame(frame).status == "skipped_duplicate"
+    assert driver.events.count("display") == 2
+
+
 def test_physical_failure_invalidates_last_frame_hash() -> None:
     driver = FakeDriver(DisplayMode.WAVESHARE)
     tick = 0.0
