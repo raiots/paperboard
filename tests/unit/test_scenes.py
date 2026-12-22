@@ -9,6 +9,9 @@ from PIL import Image
 from paperboard.renderer.fonts import load_font, paper, truncate_text, wrap_text
 from paperboard.renderer.palette import SPECTRA_6_COLORS
 from paperboard.scenes import create_default_scene_registry
+from paperboard.scenes.companion import companion
+from paperboard.scenes.overview import OverviewScene
+from paperboard.scenes.weather_art import weather_icon, weather_kind
 
 
 def sample_data() -> dict[str, Any]:
@@ -119,3 +122,78 @@ def test_media(tmp_path: Path) -> None:
         scene.render({"request": request}, (600, 400)).tobytes()
         == scene.render({}, (600, 400)).tobytes()
     )
+
+
+def test_weather_stamps_and_companion_moods() -> None:
+    groups = {
+        "clear": [0],
+        "partly cloudy": [1, 2],
+        "overcast": [3],
+        "fog": [45, 48],
+        "rain": [51, 57, 61, 67, 80, 82],
+        "snow": [71, 77, 85, 86],
+        "thunderstorm": [95, 99],
+    }
+    assert weather_kind(None, "Snow showers") == "snow"
+    assert weather_kind(None, "Drizzle") == "rain"
+    for kind, codes in groups.items():
+        assert all(weather_kind(code) == kind for code in codes)
+    icons = [weather_icon(kind, False) for kind in groups] + [weather_icon("clear", True)]
+    cats = [companion(kind, False) for kind in ("clear", "overcast", "rain", "thunderstorm")]
+    cats.append(companion("clear", True))
+    assert all(companion(kind, True) == cats[-1] for kind in groups)
+    for tiles in (icons, cats):
+        assert len({tile.tobytes() for tile in tiles}) == len(tiles)
+        for tile in tiles:
+            colors = tile.getcolors(6)
+            assert colors and 1 < len(colors) <= 6
+            assert {ink for _, ink in colors} <= set(SPECTRA_6_COLORS)
+
+
+def test_overview_periods_ignore_minutes_and_keep_dawn_asleep() -> None:
+    scene = OverviewScene()
+    data = sample_data()
+    data["weather"].update(weather_code=0, condition="Clear")
+
+    def frame(hour: int, minute: int, iso: bool = False) -> Image.Image:
+        time = f"{hour:02}:{minute:02}"
+        clock = {"iso": f"2026-12-22T{time}:00+08:00"} if iso else {"time": time}
+        return scene.render({**data, "clock": clock}, (600, 400))
+
+    headers = set()
+    for start, end in ((5, 8), (9, 11), (12, 13), (14, 17), (18, 21), (22, 4)):
+        box = (0, 0, 600, 80)
+        header = frame(start, 0).crop(box)
+        assert header == frame(end, 59, iso=True).crop(box)
+        headers.add(header.tobytes())
+    assert len(headers) == 6
+    assert frame(14, 3) == frame(14, 59)
+    for hour, night in ((5, True), (6, False), (21, False), (22, True)):
+        image = frame(hour, 0)
+        assert image.crop((24, 126, 108, 210)) == weather_icon("clear", night)
+        assert image.crop((21, 287, 137, 378)) == companion("clear", night).crop((0, 0, 116, 91))
+
+
+def test_overview_lab_and_task_limits() -> None:
+    data = sample_data()
+    scene = OverviewScene()
+    size = (600, 400)
+    data["clock"]["time"] = "14:03"
+    data["vikunja"]["tasks"][0]["priority"] = 1
+    image = scene.render(data, size)
+    assert image.getpixel((490, 41)) == image.getpixel((298, 156)) == (255, 0, 0)
+    assert image.crop((300, 15, 308, 65)).getcolors() == [(400, (255, 255, 255))]
+    data["vikunja"]["tasks"][4]["title"] = "Hidden"
+    assert scene.render(data, size) == image
+    data["beszel"]["online"] = 5
+    data["beszel"]["offline"] = 0
+    assert scene.render(data, size).getpixel((490, 41)) == (0, 255, 0)
+    data.pop("beszel")
+    assert scene.render(data, size) == scene.render({**data, "beszel": {"total": 0}}, size)
+    data["weather"].update(location="清水湾" * 100, condition="Snow showers", rain_prob_pct=100)
+    for task in data["vikunja"]["tasks"]:
+        task.update(title="Hello 世界 " * 100, due_date=None)
+    image = scene.render(data, size)
+    for box in ((252, 90, 263, 380), (273, 90, 284, 380), (580, 90, 600, 390)):
+        margin = image.crop(box)
+        assert margin.getcolors() == [(margin.width * margin.height, (255, 255, 255))]
