@@ -2,12 +2,25 @@ const jsonHeaders = {
   Accept: "application/json",
 };
 
-async function fetchJson(path, method = "GET") {
-  const response = await fetch(path, { method, headers: jsonHeaders });
-  if (!response.ok) {
-    throw new Error(`Request failed: ${response.status}`);
+const DEFAULT_TIMEOUT_MS = 15000;
+const REFRESH_TIMEOUT_MS = 60000;
+
+async function fetchJson(path, method = "GET", timeoutMs = DEFAULT_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(path, {
+      method,
+      headers: jsonHeaders,
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`Request failed: ${response.status}`);
+    }
+    return await response.json();
+  } finally {
+    window.clearTimeout(timer);
   }
-  return response.json();
 }
 
 export function getHealth() {
@@ -23,5 +36,5 @@ export function getConfig() {
 }
 
 export function refreshDisplay() {
-  return fetchJson("/api/v1/refresh", "POST");
+  return fetchJson("/api/v1/refresh", "POST", REFRESH_TIMEOUT_MS);
 }

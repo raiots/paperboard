@@ -2,12 +2,12 @@
 
 import argparse
 import math
-import time
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
 from paperboard.config import MIN_WAVESHARE_REFRESH_SECONDS, load_config
+from paperboard.core.pipeline import DisplayPipeline
 from paperboard.drivers.waveshare_epd3in6e import SPECTRA6_CODES, SPECTRA6_COLORS, WaveshareDisplay
 
 BLACK, WHITE, YELLOW, RED, BLUE, GREEN = SPECTRA6_COLORS
@@ -65,33 +65,21 @@ def make_card() -> Image.Image:
 
 
 def _refresh(image: Image.Image, timeout: float) -> None:
-    import fcntl
-
     config = load_config().display
     panel = WaveshareDisplay(config.hardware, busy_timeout_seconds=timeout)
     interval = max(MIN_WAVESHARE_REFRESH_SECONDS, config.min_refresh_interval_seconds)
-    # Serialize separate invocations and keep a cooldown even after a failed refresh.
-    stamp = Path(__file__).resolve().parents[1] / "data" / "phase0-refresh"
-    stamp.parent.mkdir(exist_ok=True)
-    with stamp.open("a+") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        info = stamp.stat()
-        remaining = interval - (time.time() - info.st_mtime)
-        if info.st_size and remaining > 0:
-            raise SystemExit(f"Panel cooldown active. Retry in {math.ceil(remaining)} seconds.")
-        try:
-            panel.initialize()
-            if not info.st_size:
-                lock.write("1")
-                lock.flush()
-            stamp.touch()
-            panel.display(image)
-        finally:
-            try:
-                panel.sleep()
-            finally:
-                panel.close()
-                stamp.touch()
+    cooldown_path = config.preview_path.parent / "waveshare-refresh.lock"
+    pipeline = DisplayPipeline(panel, interval, cooldown_path=cooldown_path)
+    try:
+        result = pipeline.submit_frame(image, dither=False, force=True)
+    finally:
+        pipeline.close()
+    if result.status == "rate_limited":
+        wait = math.ceil(result.retry_after_seconds or interval)
+        raise SystemExit(f"Panel cooldown active. Retry in {wait} seconds.")
+    if result.status == "error":
+        raise SystemExit(f"Panel refresh failed: {result.error}")
+    print(f"Displayed frame {result.frame_hash[:12]} on Waveshare 3.6inch e-Paper (E)")
 
 
 def main() -> None:

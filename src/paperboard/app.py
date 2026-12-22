@@ -28,7 +28,16 @@ def create_app(config: AppConfig | None = None, driver: DisplayDriver | None = N
     display = app_config.display
     if driver is None:
         driver = create_display_driver(display)
-    pipeline = DisplayPipeline(driver, display.min_refresh_interval_seconds)
+        cooldown_path = (
+            display.preview_path.parent / "waveshare-refresh.lock"
+            if driver.mode == DisplayMode.WAVESHARE
+            else None
+        )
+    else:
+        cooldown_path = None
+    pipeline = DisplayPipeline(
+        driver, display.min_refresh_interval_seconds, cooldown_path=cooldown_path
+    )
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:

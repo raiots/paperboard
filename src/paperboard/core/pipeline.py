@@ -1,8 +1,10 @@
 """Serialize driver access and publish only completed frames."""
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from io import BytesIO
+from pathlib import Path
 from threading import Lock
 from time import monotonic
 from typing import Literal
@@ -12,6 +14,7 @@ from pydantic import BaseModel, ConfigDict
 
 from paperboard.config import MIN_WAVESHARE_REFRESH_SECONDS
 from paperboard.contracts import DisplayDriver, DisplayMode
+from paperboard.core.cooldown import CooldownHandle, RefreshCooldownGuard
 from paperboard.renderer.palette import compute_frame_hash, prepare_frame
 
 
@@ -43,6 +46,8 @@ class DisplayPipeline:
         min_refresh_interval_seconds: int,
         monotonic_fn: Callable[[], float] = monotonic,
         now_fn: Callable[[], datetime] = lambda: datetime.now(UTC),
+        cooldown_path: Path | None = None,
+        wall_clock_fn: Callable[[], float] | None = None,
     ) -> None:
         if (
             driver.mode == DisplayMode.WAVESHARE
@@ -55,6 +60,13 @@ class DisplayPipeline:
         self._min_refresh_interval_seconds = min_refresh_interval_seconds
         self._monotonic = monotonic_fn
         self._now = now_fn
+        self._cooldown = (
+            RefreshCooldownGuard(cooldown_path, wall_clock_fn)
+            if cooldown_path is not None and wall_clock_fn is not None
+            else RefreshCooldownGuard(cooldown_path)
+            if cooldown_path is not None
+            else None
+        )
         self._lock = Lock()
         self._last_frame_hash: str | None = None
         self._last_refresh_monotonic: float | None = None
@@ -74,27 +86,42 @@ class DisplayPipeline:
         quantized = prepare_frame(frame, self._driver.size, fit, dither)
         frame_hash = compute_frame_hash(quantized)
         with self._lock:
-            if not force and frame_hash == self._last_frame_hash:
-                return DisplayResult(status="skipped_duplicate", frame_hash=frame_hash)
-            # Force affects deduplication only. All drivers honor their full cooldown.
-            if self._last_refresh_monotonic is not None:
-                elapsed = self._monotonic() - self._last_refresh_monotonic
-                remaining = self._min_refresh_interval_seconds - elapsed
+            guard_ctx = self._cooldown.locked() if self._cooldown is not None else nullcontext(None)
+            with guard_ctx as persisted:
+                if not force and frame_hash == self._last_frame_hash:
+                    return DisplayResult(status="skipped_duplicate", frame_hash=frame_hash)
+                # Force affects deduplication only. All drivers honor their full cooldown.
+                remaining = self._remaining_cooldown(persisted)
                 if remaining > 0:
                     return DisplayResult(
                         status="rate_limited",
                         frame_hash=frame_hash,
                         retry_after_seconds=round(remaining, 3),
                     )
-            return self._display_locked(quantized, frame_hash)
+                return self._display_locked(quantized, frame_hash, persisted)
 
-    def _display_locked(self, frame: Image.Image, frame_hash: str) -> DisplayResult:
+    def _remaining_cooldown(self, persisted: CooldownHandle | None) -> float:
+        remaining = 0.0
+        if self._last_refresh_monotonic is not None:
+            elapsed = self._monotonic() - self._last_refresh_monotonic
+            remaining = max(remaining, self._min_refresh_interval_seconds - elapsed)
+        if persisted is not None:
+            remaining = max(
+                remaining, persisted.remaining_seconds(self._min_refresh_interval_seconds)
+            )
+        return remaining
+
+    def _display_locked(
+        self, frame: Image.Image, frame_hash: str, persisted: CooldownHandle | None
+    ) -> DisplayResult:
         with BytesIO() as buffer:
             frame.save(buffer, format="PNG")
             png = buffer.getvalue()
         error = None
         try:
             self._driver.initialize()
+            if persisted is not None:
+                persisted.mark_refreshed()
             self._driver.display(frame)
         except Exception as exc:
             error = str(exc) or type(exc).__name__
@@ -106,9 +133,12 @@ class DisplayPipeline:
 
         self._last_error = error
         if error is not None:
-            # A timeout or failed sleep can follow an actual physical refresh.
+            # Timeout or failed sleep may follow a physical refresh; panel state is unknown.
             if self._driver.mode == DisplayMode.WAVESHARE:
                 self._last_refresh_monotonic = self._monotonic()
+                self._last_frame_hash = None
+                if persisted is not None:
+                    persisted.mark_refreshed()
             return DisplayResult(status="error", frame_hash=frame_hash, error=error)
 
         self._last_frame_hash = frame_hash
@@ -116,6 +146,8 @@ class DisplayPipeline:
         self._last_refresh_at = self._now()
         self._refresh_count += 1
         self._last_png_bytes = png
+        if persisted is not None:
+            persisted.mark_refreshed()
         return DisplayResult(status="displayed", frame_hash=frame_hash)
 
     def preview(self) -> tuple[bytes | None, str | None]:

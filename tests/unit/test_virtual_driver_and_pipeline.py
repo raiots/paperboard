@@ -165,3 +165,48 @@ def test_failed_physical_sleep_preserves_safety_window() -> None:
     assert pipeline.submit_frame(frame, force=True).status == "rate_limited"
     assert pipeline.snapshot().refresh_count == 0
     assert driver.events == ["initialize", "display", "sleep"]
+
+
+def test_physical_failure_invalidates_last_frame_hash() -> None:
+    driver = FakeDriver(DisplayMode.WAVESHARE)
+    tick = 0.0
+    pipeline = DisplayPipeline(driver, 180, lambda: tick)
+    first = Image.new("RGB", driver.size, "white")
+    second = Image.new("RGB", driver.size, "red")
+    assert pipeline.submit_frame(first).status == "displayed"
+    tick = 180.0
+    driver.fail_on = "display"
+    assert pipeline.submit_frame(second).status == "error"
+    assert pipeline.snapshot().last_frame_hash is None
+    tick = 360.0
+    driver.fail_on = None
+    assert pipeline.submit_frame(first).status == "displayed"
+
+
+def test_persisted_cooldown_enforces_limit_across_pipeline_instances(tmp_path: Path) -> None:
+    wall = 1_700_000_000.0
+    lock_path = tmp_path / "waveshare-refresh.lock"
+    first = DisplayPipeline(
+        FakeDriver(DisplayMode.WAVESHARE),
+        180,
+        monotonic_fn=lambda: wall,
+        cooldown_path=lock_path,
+        wall_clock_fn=lambda: wall,
+    )
+    frame = Image.new("RGB", (600, 400), "white")
+    assert first.submit_frame(frame).status == "displayed"
+
+    wall += 60.0
+    second = DisplayPipeline(
+        FakeDriver(DisplayMode.WAVESHARE),
+        180,
+        monotonic_fn=lambda: wall,
+        cooldown_path=lock_path,
+        wall_clock_fn=lambda: wall,
+    )
+    limited = second.submit_frame(Image.new("RGB", (600, 400), "red"), force=True)
+    assert limited.status == "rate_limited"
+    assert limited.retry_after_seconds == pytest.approx(120.0, abs=0.01)
+
+    wall += 120.0
+    assert second.submit_frame(Image.new("RGB", (600, 400), "red")).status == "displayed"
