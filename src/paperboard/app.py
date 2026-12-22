@@ -1,114 +1,160 @@
-"""FastAPI application factory for PaperBoard."""
+"""FastAPI application and the single scheduled display worker."""
 
+import inspect
+import logging
 import time
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
+import anyio
 from anyio.to_thread import run_sync
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.staticfiles import StaticFiles
 
 from paperboard import __version__
+from paperboard.api.routes import control_routes
 from paperboard.config import AppConfig, load_config
 from paperboard.contracts import DisplayDriver, DisplayMode
-from paperboard.core.pipeline import DisplayPipeline, DisplayResult
+from paperboard.core.pipeline import DisplayResult
 from paperboard.drivers import create_display_driver
-from paperboard.renderer.test_card import render_welcome_frame
+from paperboard.renderer.palette import compute_frame_hash
+from paperboard.scheduler import DisplayController, ProviderCache
 
 
-def _welcome(driver: DisplayDriver, pipeline: DisplayPipeline) -> DisplayResult:
-    return pipeline.submit_frame(render_welcome_frame(driver.size, driver.mode.value))
+async def _refresh_providers(control: DisplayController) -> None:
+    refresh = getattr(control.providers, "refresh_all", None)
+    if inspect.iscoroutinefunction(refresh):
+        try:
+            with anyio.fail_after(15):
+                await refresh()
+        except Exception:
+            logging.warning("Provider refresh failed; retaining cached snapshots")
 
 
-def create_app(config: AppConfig | None = None, driver: DisplayDriver | None = None) -> FastAPI:
-    """Create a dashboard backed by a virtual or explicitly injected display."""
+async def _poll_providers(control: DisplayController) -> None:
+    # The registry owns each provider's cadence and request coalescing.
+    while True:
+        await anyio.sleep(5)
+        await _refresh_providers(control)
+
+
+async def _run(control: DisplayController) -> None:
+    while True:
+        await anyio.sleep(1)
+        try:
+            await run_sync(control.tick)
+        except Exception:
+            logging.exception("Schedule tick failed")
+            await anyio.sleep(15)
+
+
+def create_app(
+    config: AppConfig | None = None,
+    driver: DisplayDriver | None = None,
+    provider_registry: ProviderCache | None = None,
+    state_path: Path | str | None = None,
+) -> FastAPI:
     app_config = config or load_config()
     display = app_config.display
+    cooldown = None
     if driver is None:
         driver = create_display_driver(display)
-        cooldown_path = (
-            display.preview_path.parent / "waveshare-refresh.lock"
-            if driver.mode == DisplayMode.WAVESHARE
-            else None
-        )
-    else:
-        cooldown_path = None
-    pipeline = DisplayPipeline(
-        driver, display.min_refresh_interval_seconds, cooldown_path=cooldown_path
-    )
+        if driver.mode == DisplayMode.WAVESHARE:
+            cooldown = display.preview_path.parent / "waveshare-refresh.lock"
+    path = Path(state_path) if state_path else display.preview_path.parent / "paperboard.db"
+    control = DisplayController(app_config, driver, provider_registry, path, cooldown)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         try:
-            if driver.mode == DisplayMode.VIRTUAL:
-                await run_sync(_welcome, driver, pipeline)
-            yield
+            await _refresh_providers(control)
+            await run_sync(control.start)
+            async with anyio.create_task_group() as tasks:
+                tasks.start_soon(_run, control)
+                if provider_registry is not None:
+                    tasks.start_soon(_poll_providers, control)
+                try:
+                    yield
+                finally:
+                    tasks.cancel_scope.cancel()
         finally:
-            await run_sync(pipeline.close)
+            await run_sync(control.pipeline.close)
 
     app = FastAPI(title="PaperBoard", version=__version__, lifespan=lifespan)
     app.state.config = app_config
-    app.state.pipeline = pipeline
-    _register_status(app, app_config, driver, pipeline)
-    _register_display(app, driver, pipeline)
-
+    app.state.pipeline = control.pipeline
+    app.state.control = control
+    app.include_router(control_routes(control))
+    _register_status(app, control)
     web_dir = Path(__file__).resolve().parents[2] / "web"
     if web_dir.is_dir():
         app.mount("/", StaticFiles(directory=web_dir, html=True), name="web")
-
     return app
 
 
-def _register_status(
-    app: FastAPI, config: AppConfig, driver: DisplayDriver, pipeline: DisplayPipeline
-) -> None:
-    started_at = time.monotonic()
-
-    @app.get("/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok", "version": __version__}
-
-    @app.get("/api/v1/status")
-    async def status() -> dict[str, Any]:
-        snapshot = await run_sync(pipeline.snapshot)
-        return {
-            "mode": driver.mode.value,
-            "resolution": {"width": driver.size[0], "height": driver.size[1]},
-            "min_refresh_interval_seconds": config.display.min_refresh_interval_seconds,
-            "default_refresh_interval_seconds": config.display.default_refresh_interval_seconds,
-            "active_scene": None,
-            "scene_state": "idle",
-            "uptime_seconds": round(time.monotonic() - started_at, 3),
-            **snapshot.model_dump(mode="json"),
-        }
-
-    @app.get("/api/v1/config")
-    async def public_config() -> dict[str, Any]:
-        return config.to_public_dict()
-
-
-def _register_display(app: FastAPI, driver: DisplayDriver, pipeline: DisplayPipeline) -> None:
-    @app.get("/api/v1/preview")
-    async def preview() -> Response:
-        png, frame_hash = await run_sync(pipeline.preview)
-        # ASGI clients can omit lifespan startup. Never wake physical hardware on GET.
+def _preview(control: DisplayController) -> Response:
+    with control.lock:
+        pipeline = control.pipeline
+        snapshot = pipeline.snapshot()
         if (
-            png is None
-            and driver.mode == DisplayMode.VIRTUAL
-            and (await run_sync(pipeline.snapshot)).last_error is None
+            not snapshot.preview_available
+            and not snapshot.last_error
+            and control.driver.mode == DisplayMode.VIRTUAL
         ):
-            await run_sync(_welcome, driver, pipeline)
-            png, frame_hash = await run_sync(pipeline.preview)
+            control.refresh()
+        png, frame_hash = pipeline.preview()
         if png is None or frame_hash is None:
-            raise HTTPException(status_code=404, detail="No preview available")
+            raise HTTPException(404, "No preview available")
+        selected = control.scheduler.current()
+        if selected != control.last or control.pending:
+            image = control.render(selected)
+            stream = BytesIO()
+            image.save(stream, format="PNG")
+            png, frame_hash = stream.getvalue(), compute_frame_hash(image)
         return Response(
             content=png,
             media_type="image/png",
             headers={"Cache-Control": "no-store", "X-PaperBoard-Frame-Hash": frame_hash},
         )
 
+
+def _register_status(app: FastAPI, control: DisplayController) -> None:
+    started_at = time.monotonic()
+    driver = control.driver
+
+    @app.get("/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok", "version": __version__}
+
+    @app.get("/api/v1/status")
+    def status() -> dict[str, Any]:
+        selection = control.scheduler.current()
+        display = control.config.display
+        snapshot = control.pipeline.snapshot().model_dump(mode="json")
+        if snapshot["last_error"] and driver.mode == DisplayMode.WAVESHARE:
+            snapshot["last_error"] = "display_failed"
+        return dict(
+            mode=driver.mode.value,
+            resolution=dict(width=driver.size[0], height=driver.size[1]),
+            min_refresh_interval_seconds=display.min_refresh_interval_seconds,
+            default_refresh_interval_seconds=display.default_refresh_interval_seconds,
+            active_scene=selection.scene,
+            scene_state="temporary" if selection.temporary else selection.schedule_mode,
+            temporary_expires_at=selection.metadata()["temporary_expires_at"],
+            uptime_seconds=round(time.monotonic() - started_at, 3),
+            **snapshot,
+        )
+
+    @app.get("/api/v1/preview")
+    async def preview() -> Response:
+        return await run_sync(_preview, control)
+
     @app.post("/api/v1/refresh")
     async def refresh() -> DisplayResult:
-        return await run_sync(_welcome, driver, pipeline)
+        result = await run_sync(control.refresh)
+        if result.error and driver.mode == DisplayMode.WAVESHARE:
+            return result.model_copy(update={"error": "display_failed"})
+        return result
