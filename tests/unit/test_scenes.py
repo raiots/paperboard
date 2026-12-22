@@ -245,3 +245,16 @@ def test_overview_lab_and_task_limits() -> None:
     for box in ((252, 90, 263, 380), (273, 90, 284, 380), (580, 90, 600, 390)):
         margin = image.crop(box)
         assert margin.getcolors() == [(margin.width * margin.height, (255, 255, 255))]
+
+
+def test_ghibli_companion_sprites_are_present_and_six_color() -> None:
+    sprite_dir = Path(__file__).resolve().parents[2] / "assets" / "illustrations"
+    for mood in ("tea", "clear", "rain", "thunderstorm", "sleep"):
+        path = sprite_dir / f"companion_{mood}.png"
+        assert path.is_file(), f"missing companion sprite: {path.name}"
+        with Image.open(path) as img:
+            assert img.size == (116, 92)
+            assert img.mode == "RGB"
+            colors = img.getcolors(maxcolors=6)
+            assert colors is not None
+            assert {color for _, color in colors} <= set(SPECTRA_6_COLORS)

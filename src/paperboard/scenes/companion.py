@@ -1,9 +1,30 @@
 """PaperCat, drawn on a small white tile that rests on the desk rule."""
 
+from functools import lru_cache
+from pathlib import Path
+
 from PIL import Image, ImageDraw
 
 from paperboard.renderer.fonts import BLACK, BLUE, GREEN, RED, WHITE, YELLOW, Draw, label
+from paperboard.renderer.palette import prepare_frame
 from paperboard.scenes.weather_art import sparkle
+
+_SPRITE_DIR = Path(__file__).resolve().parents[3] / "assets" / "illustrations"
+_SPRITE_SIZE = (116, 92)
+
+
+@lru_cache(maxsize=8)
+def _load_sprite(mood: str) -> Image.Image | None:
+    path = _SPRITE_DIR / f"companion_{mood}.png"
+    if not path.is_file():
+        return None
+    try:
+        with Image.open(path) as raw:
+            if raw.width * raw.height > 4_000_000:
+                return None
+            return prepare_frame(raw, _SPRITE_SIZE, fit="contain", dither=False)
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
 
 
 def _face(d: Draw, mood: str) -> None:
@@ -87,7 +108,10 @@ def _sleep(d: Draw) -> None:
 
 
 def companion(kind: str, night: bool) -> Image.Image:
-    image = Image.new("RGB", (116, 92), WHITE)
+    mood = "sleep" if night else kind if kind in ("clear", "rain", "thunderstorm") else "tea"
+    if (sprite := _load_sprite(mood)) is not None:
+        return sprite.copy()
+    image = Image.new("RGB", _SPRITE_SIZE, WHITE)
     d = ImageDraw.Draw(image)
     d.fontmode = "1"
     if night:
