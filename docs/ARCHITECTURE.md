@@ -115,6 +115,8 @@ Automatic 模式根据 YAML 中的时间段选择 Scene。跨午夜规则：
 - `start > end`：从当天 `start` 到次日 `end` 生效。
 - `start == end`：视为配置错误，不静默猜测。
 
+时段包含开始时间，不含结束时间。可成对指定 `minute_start` 和 `minute_end`，在时段内每小时仅匹配 `minute_start <= 本地分钟 < minute_end`。例如 50 和 60 表示每小时最后 10 分钟。多条规则同时生效时，优先选择 `priority` 较高的已启用场景，同优先级按配置顺序选择。
+
 ### Manual
 
 Manual 模式固定一个 Scene，直到用户/API 显式恢复 Automatic。Manual 不意味着立即刷新；它仍进入统一显示队列。

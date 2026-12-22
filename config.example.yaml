@@ -14,7 +14,7 @@ display:
 
   # E-ink panel protection. In waveshare mode, values below 180 seconds are rejected.
   min_refresh_interval_seconds: 180
-  default_refresh_interval_seconds: 900
+  default_refresh_interval_seconds: 600
 
   # Verified ROCK 3C defaults; see docs/HARDWARE_ROCK3C.md before changing these values.
   hardware:
@@ -31,26 +31,25 @@ display:
 
 timezone: Asia/Shanghai
 
-# Future scheduler input. Phase 1 validates this shape but does not execute schedules yet.
+# Higher priority wins. Minute windows repeat each hour and exclude the end minute.
 schedule:
-  - start: "07:00"
-    end: "10:00"
+  - name: hourly_break
+    start: "09:00"
+    end: "20:00"
+    minute_start: 50
+    minute_end: 60
+    scene: break
+    priority: 20
+  - name: work_overview
+    start: "09:00"
+    end: "20:00"
     scene: overview
-  - start: "10:00"
-    end: "12:00"
-    scene: tasks
-  - start: "12:00"
-    end: "14:00"
-    scene: photo
-  - start: "14:00"
-    end: "18:00"
-    scene: infrastructure
-  - start: "18:00"
-    end: "23:00"
-    scene: overview
-  - start: "23:00"
-    end: "07:00"
-    scene: photo
+    priority: 10
+  - name: off_hours_rest
+    start: "20:00"
+    end: "09:00"
+    scene: rest
+    priority: 5
 
 # Provider settings must not contain secrets. Reference environment variable names instead.
 providers:
