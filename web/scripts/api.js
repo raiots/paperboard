@@ -2,8 +2,8 @@ const jsonHeaders = {
   Accept: "application/json",
 };
 
-async function fetchJson(path) {
-  const response = await fetch(path, { headers: jsonHeaders });
+async function fetchJson(path, method = "GET") {
+  const response = await fetch(path, { method, headers: jsonHeaders });
   if (!response.ok) {
     throw new Error(`Request failed: ${response.status}`);
   }
@@ -20,4 +20,8 @@ export function getStatus() {
 
 export function getConfig() {
   return fetchJson("/api/v1/config");
+}
+
+export function refreshDisplay() {
+  return fetchJson("/api/v1/refresh", "POST");
 }
