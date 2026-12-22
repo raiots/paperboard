@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>PaperBoard</title>
+    <link rel="stylesheet" href="./styles/tokens.css">
+    <link rel="stylesheet" href="./styles/base.css">
+    <script type="module" src="./scripts/main.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+      <div class="title-block">
+        <p class="eyebrow">Programmable display terminal</p>
+        <h1>PaperBoard</h1>
+        <p class="tagline">A calm control surface for a persistent e-ink display.</p>
+      </div>
+      <div class="connection-pill" id="connection-pill" data-state="connecting" aria-live="polite">
+        <span class="pulse" aria-hidden="true"></span>
+        <span id="connection-label">Connecting</span>
+      </div>
+    </header>
+
+    <main class="layout" id="main">
+      <section class="card preview-card" aria-labelledby="preview-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Display</p>
+            <h2 id="preview-title">Frame preview</h2>
+          </div>
+          <span class="pill" id="mode-pill">—</span>
+        </div>
+
+        <div class="screen-frame" role="img" aria-label="Placeholder for the 600 by 400 pixel e-ink frame">
+          <div class="screen-content">
+            <span class="screen-kicker" id="resolution-label">600 × 400</span>
+            <strong>Spectra 6</strong>
+            <span>Virtual frame rendering arrives in Phase 1</span>
+          </div>
+        </div>
+
+        <dl class="refresh-grid">
+          <div>
+            <dt>Minimum refresh</dt>
+            <dd id="min-refresh">—</dd>
+          </div>
+          <div>
+            <dt>Default refresh</dt>
+            <dd id="default-refresh">—</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="card" aria-labelledby="runtime-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Runtime</p>
+            <h2 id="runtime-title">System status</h2>
+          </div>
+          <span class="pill" id="version-pill">—</span>
+        </div>
+        <dl class="status-list">
+          <div>
+            <dt>Service</dt>
+            <dd id="service-status">—</dd>
+          </div>
+          <div>
+            <dt>Active scene</dt>
+            <dd id="active-scene">—</dd>
+          </div>
+          <div>
+            <dt>Scene state</dt>
+            <dd id="scene-state">—</dd>
+          </div>
+          <div>
+            <dt>Uptime</dt>
+            <dd id="uptime">—</dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="card config-card" aria-labelledby="config-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Machine</p>
+            <h2 id="config-title">Public configuration</h2>
+          </div>
+        </div>
+        <dl class="status-list">
+          <div>
+            <dt>Server</dt>
+            <dd id="server-endpoint">—</dd>
+          </div>
+          <div>
+            <dt>Timezone</dt>
+            <dd id="timezone">—</dd>
+          </div>
+          <div>
+            <dt>Schedule entries</dt>
+            <dd id="schedule-count">—</dd>
+          </div>
+          <div>
+            <dt>Providers configured</dt>
+            <dd id="provider-count">—</dd>
+          </div>
+        </dl>
+        <p class="note">Sensitive values are redacted by the API. Hardware pins remain documented in the project hardware reference.</p>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <span>PaperBoard Phase 0 baseline</span>
+      <span>Vanilla HTML · CSS · JavaScript</span>
+    </footer>
+  </body>
+</html>
