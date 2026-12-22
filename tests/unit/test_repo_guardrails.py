@@ -1,12 +1,14 @@
 """Mechanical architecture guardrails derived from AGENTS.md."""
 
 import ast
+import re
 from html.parser import HTMLParser
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MAX_SOURCE_LINES = 200
 HARDWARE_MODULES = {"spidev", "gpiod"}
+EXTERNAL_ASSET_PATTERN = re.compile(r"""(?:https?:)?//[^\s"'()]+""", re.IGNORECASE)
 
 
 def test_python_source_files_stay_within_line_budget() -> None:
@@ -24,7 +26,7 @@ def test_hardware_libraries_are_not_imported_outside_drivers() -> None:
 
     for path in sorted(source_root.rglob("*.py")):
         relative = path.relative_to(source_root)
-        if "drivers" in relative.parts:
+        if relative.parts and relative.parts[0] == "drivers":
             continue
         imported = _imported_roots(path)
         forbidden = sorted(imported & HARDWARE_MODULES)
@@ -36,7 +38,9 @@ def test_hardware_libraries_are_not_imported_outside_drivers() -> None:
 
 def test_web_source_files_stay_within_line_budget() -> None:
     web_root = PROJECT_ROOT / "web"
-    files = sorted(set(web_root.rglob("*.js")) | set(web_root.rglob("*.css")))
+    files = sorted(
+        set(web_root.rglob("*.html")) | set(web_root.rglob("*.js")) | set(web_root.rglob("*.css"))
+    )
 
     assert files, "expected web source files"
     violations = [_line_violation(path) for path in files if _line_count(path) > MAX_SOURCE_LINES]
@@ -49,6 +53,16 @@ def test_index_html_has_no_external_dependencies_or_inline_handlers() -> None:
 
     assert audit.external_urls == []
     assert audit.inline_handlers == []
+
+
+def test_web_styles_and_scripts_have_no_external_urls() -> None:
+    web_root = PROJECT_ROOT / "web"
+    offenders: list[str] = []
+    for path in sorted(set(web_root.rglob("*.css")) | set(web_root.rglob("*.js"))):
+        for match in EXTERNAL_ASSET_PATTERN.findall(path.read_text(encoding="utf-8")):
+            offenders.append(f"{path.relative_to(PROJECT_ROOT)}: {match}")
+
+    assert offenders == []
 
 
 def test_web_scripts_do_not_use_innerhtml() -> None:
@@ -100,5 +114,5 @@ class IndexHtmlAudit(HTMLParser):
     def _collect_external_url(self, tag: str, attrs: dict[str, str | None]) -> None:
         for attribute in ("src", "href"):
             value = attrs.get(attribute)
-            if value and value.lower().startswith(("http://", "https://")):
+            if value and value.lower().startswith(("http://", "https://", "//")):
                 self.external_urls.append(f"{tag}[{attribute}]={value}")
