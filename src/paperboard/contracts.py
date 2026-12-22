@@ -76,8 +76,8 @@ class DataProvider(Protocol):
         """Return the unique provider registry name."""
         ...
 
-    async def fetch(self, request: ContentRequest) -> Mapping[str, Any]:
-        """Fetch data without rendering or touching display hardware."""
+    async def fetch(self) -> Mapping[str, Any]:
+        """Fetch provider data without rendering or touching display hardware."""
         ...
 
     async def health(self) -> ProviderStatus:

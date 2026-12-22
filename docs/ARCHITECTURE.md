@@ -71,7 +71,7 @@
 Provider 只把外部世界转换成稳定数据：
 
 - `name`：注册与配置使用的唯一名称
-- `fetch(request)`：返回普通 Python/Pydantic 数据
+- `fetch()`：返回普通 Python/Pydantic 数据；Provider 自身配置在构造时注入
 - `health()`：返回最近状态，供 Dashboard 和诊断使用
 
 实现要求：
