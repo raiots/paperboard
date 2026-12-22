@@ -168,6 +168,35 @@ def test_timeout(panel: tuple[DisplayDriver, FakeBus]) -> None:
     assert not bus.commands
 
 
+def test_display_busy_timeout_powers_down_without_deep_sleep() -> None:
+    now = 0.0
+    bus = FakeBus()
+
+    def advance(seconds: float) -> None:
+        nonlocal now
+        now += seconds
+        bus.events.append(("delay", seconds))
+
+    original_write = bus.write_spi
+
+    def stall_after_refresh(data: bytes | bytearray | Sequence[int]) -> None:
+        original_write(data)
+        if not bus.dc and bytes(data) == b"\x12":
+            bus.idle = False
+
+    bus.write_spi = stall_after_refresh  # type: ignore[method-assign]
+    driver = WaveshareDisplay(
+        bus=bus, busy_timeout_seconds=0.015, sleep_fn=advance, monotonic_fn=lambda: now
+    )
+    with pytest.raises(TimeoutError, match="BUSY"):
+        driver.display(Image.new("RGB", (600, 400), "white"))
+    assert bus.events[-3:] == DOWN
+    commands_after_timeout = len(bus.commands)
+    driver.sleep()
+    assert len(bus.commands) == commands_after_timeout
+    assert all(code != "07" for code, _ in bus.commands)
+
+
 def test_linux_transport(monkeypatch: pytest.MonkeyPatch) -> None:
     gpio, spi = Mock(), Mock()
     monkeypatch.setitem(sys.modules, "gpiod", gpio)

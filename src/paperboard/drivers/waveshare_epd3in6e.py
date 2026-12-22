@@ -116,15 +116,19 @@ class WaveshareDisplay:
     def display(self, frame: Image.Image) -> None:
         with self._lock:
             self._initialize()
-            self._command(0x10, pack_spectra6_buffer(frame))
-            self._command(0x04)
-            self._wait_busy()
-            self._command(0x06, b"\x6f\x1f\x17\x27")
-            self._delay(0.2)
-            self._command(0x12, b"\x00")
-            self._wait_busy()
-            self._command(0x02, b"\x00")
-            self._wait_busy()
+            try:
+                self._command(0x10, pack_spectra6_buffer(frame))
+                self._command(0x04)
+                self._wait_busy()
+                self._command(0x06, b"\x6f\x1f\x17\x27")
+                self._delay(0.2)
+                self._command(0x12, b"\x00")
+                self._wait_busy()
+                self._command(0x02, b"\x00")
+                self._wait_busy()
+            except BaseException:
+                self._power_down()
+                raise
 
     def _power_down(self) -> None:
         self._awake = False
