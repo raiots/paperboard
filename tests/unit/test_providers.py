@@ -1,6 +1,7 @@
 """Offline provider contract, cache, and error isolation tests."""
 
 import asyncio
+import json
 from datetime import UTC, datetime
 from typing import Any
 
@@ -8,6 +9,7 @@ import httpx
 import pytest
 
 from paperboard.providers import cache
+from paperboard.providers.beszel import BeszelProvider
 from paperboard.providers.cache import ProviderRegistry
 from paperboard.providers.clock import ClockProvider
 from paperboard.providers.vikunja import VikunjaProvider
@@ -247,3 +249,116 @@ async def test_vikunja_unconfigured(monkeypatch: pytest.MonkeyPatch) -> None:
     registry = ProviderRegistry()
     registry.register(provider)
     assert (await registry.refresh("vikunja")).status.message == "Not configured"
+
+
+async def test_beszel_direct_token_and_metrics(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TEST_TOKEN", "fixture")
+
+    def records(request: httpx.Request) -> httpx.Response:
+        assert request.method == "GET" and request.headers["Authorization"] == "fixture"
+        assert request.url.path == "/api/collections/systems/records"
+        assert request.url.params["perPage"] == "50"
+        assert request.extensions["timeout"]["read"] == 3
+        if "page" in request.url.params:
+            assert request.url.params["page"] == "2"
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {"id": "c", "name": "C", "status": "paused"},
+                        {"id": "d", "name": "D", "status": "pending"},
+                    ]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "totalPages": 2,
+                "items": [
+                    {
+                        "id": "a",
+                        "name": "A",
+                        "status": "up",
+                        "info": {"cpu": 0, "mp": 1.2, "dp": 2, "t": 40.5, "u": 60, "ignored": 90},
+                    },
+                    {"id": "b", "name": "B", "status": "down", "info": None},
+                ],
+            },
+        )
+
+    provider = BeszelProvider(
+        "https://hub.test/",
+        token_env="TEST_TOKEN",
+        timeout_seconds=3,
+        transport=httpx.MockTransport(records),
+    )
+    data = await provider.fetch()
+    assert (data["total"], data["online"], data["offline"]) == (4, 1, 1)
+    assert data["systems"][0] == {
+        "id": "a",
+        "name": "A",
+        "status": "up",
+        "cpu_pct": 0.0,
+        "mem_pct": 1.2,
+        "disk_pct": 2.0,
+        "temp_c": 40.5,
+        "uptime_seconds": 60,
+    }
+    assert data["systems"][1]["cpu_pct"] is None
+
+
+@pytest.mark.parametrize("fallback_status", [400, 404])
+async def test_beszel_login_cache_and_renewal(
+    monkeypatch: pytest.MonkeyPatch, fallback_status: int
+) -> None:
+    monkeypatch.delenv("BESZEL_API_TOKEN", raising=False)
+    monkeypatch.setenv("BESZEL_IDENTITY", "identity")
+    monkeypatch.setenv("BESZEL_PASSWORD", "fixture")
+    tokens = []
+    logins = []
+
+    def hub(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            assert json.loads(request.content) == {"identity": "identity", "password": "fixture"}
+            collection = request.url.path.split("/")[3]
+            assert request.url.path == f"/api/collections/{collection}/auth-with-password"
+            logins.append(collection)
+            if collection == "users":
+                return httpx.Response(fallback_status)
+            return httpx.Response(200, json={"token": str(len(logins))})
+        tokens.append(request.headers["Authorization"])
+        if len(tokens) == 2:
+            return httpx.Response(401)
+        return httpx.Response(200, json={"items": []})
+
+    provider = BeszelProvider("https://hub.test", transport=httpx.MockTransport(hub))
+    for _ in range(3):
+        assert (await provider.fetch())["systems"] == []
+    assert logins == ["users", "_superusers", "users", "_superusers"]
+    assert tokens == ["2", "2", "4", "4"]
+
+
+async def test_beszel_retry_is_bounded_and_redacted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("BESZEL_API_TOKEN", raising=False)
+    monkeypatch.setenv("TEST_ID", "identity")
+    monkeypatch.setenv("TEST_PASS", "fixture")
+    calls = []
+
+    def denied(request: httpx.Request) -> httpx.Response:
+        calls.append(request.method)
+        if request.method == "POST":
+            return httpx.Response(200, json={"token": "private"})
+        return httpx.Response(401, text="sensitive")
+
+    provider = BeszelProvider(
+        "https://hub.test",
+        identity_env="TEST_ID",
+        password_env="TEST_PASS",
+        transport=httpx.MockTransport(denied),
+    )
+    registry = ProviderRegistry()
+    registry.register(provider)
+    failure = await registry.refresh("beszel")
+    assert calls == ["POST", "GET", "POST", "GET"]
+    assert failure.stale and failure.status.message == "HTTP 401"
+    assert (await provider.health()).message == "HTTP 401"
