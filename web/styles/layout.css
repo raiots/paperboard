@@ -98,3 +98,7 @@ footer { padding: var(--space-5) 0 var(--space-6); font: 0.78rem var(--font-mono
   .pair { gap: var(--space-3); }
   button { padding-inline: 0.88rem; }
 }
+
+@media (max-width: 360px) {
+  .slot .field input, .slot .badge { padding-inline: 0.35rem; }
+}
