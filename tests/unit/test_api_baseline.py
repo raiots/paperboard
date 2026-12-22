@@ -68,9 +68,14 @@ def test_root_serves_vanilla_dashboard() -> None:
     assert "./styles/tokens.css" in response.text
     assert "./styles/base.css" in response.text
 
-    script = client.get("/scripts/pages/settings.js")
-    assert script.status_code == 200
-    assert script.headers["cache-control"] == "no-cache"
+    web_root = Path(__file__).resolve().parents[2] / "web"
+    for asset in sorted(web_root.rglob("*")):
+        if not asset.is_file() or asset.suffix not in {".html", ".js", ".css"}:
+            continue
+        url = "/" + asset.relative_to(web_root).as_posix()
+        asset_response = client.get(url)
+        assert asset_response.status_code == 200, url
+        assert asset_response.headers["cache-control"] == "no-cache", url
 
 
 def test_startup_preview_matches_disk_status_and_spectra_inks(tmp_path: Path) -> None:
