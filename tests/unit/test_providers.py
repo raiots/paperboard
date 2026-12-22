@@ -3,6 +3,7 @@
 import asyncio
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -15,6 +16,11 @@ from paperboard.providers.cache import ProviderRegistry
 from paperboard.providers.clock import ClockProvider
 from paperboard.providers.vikunja import VikunjaProvider
 from paperboard.providers.weather import WeatherProvider
+
+
+@pytest.fixture(autouse=True)
+def _isolate_dotenv(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
 
 
 async def test_clock_localizes_injected_time_and_tracks_health() -> None:
@@ -187,13 +193,11 @@ async def test_vikunja_pagination_order_counts_and_limit(monkeypatch: pytest.Mon
 
     def tasks(request: httpx.Request) -> httpx.Response:
         assert request.headers["Authorization"] == "Bearer fixture"
-        assert request.method == "GET" and request.url.path == "/api/v1/tasks/all"
+        assert request.method == "GET" and request.url.path == "/api/v1/tasks"
         params = dict(request.url.params)
         page = params.pop("page", "1")
         assert params == {
-            "filter_by[]": "done",
-            "filter_value[]": "false",
-            "filter_comparator[]": "equals",
+            "filter": "done = false",
             "sort_by[]": "due_date",
             "order_by[]": "asc",
         }
@@ -241,7 +245,29 @@ async def test_vikunja_pagination_order_counts_and_limit(monkeypatch: pytest.Mon
     assert data["tasks"][-1]["due_date"] is None and not data["tasks"][-1]["overdue"]
 
 
-async def test_vikunja_unconfigured(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_vikunja_legacy_endpoint_fallback(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("TEST_TOKEN", "fixture")
+    seen_paths: list[str] = []
+
+    def tasks(request: httpx.Request) -> httpx.Response:
+        seen_paths.append(request.url.path)
+        if request.url.path == "/api/v1/tasks":
+            return httpx.Response(404)
+        assert request.url.path == "/api/v1/tasks/all"
+        return httpx.Response(200, json=[{"id": 9, "title": "Legacy", "done": False}])
+
+    provider = VikunjaProvider(
+        "https://tasks.test",
+        token_env="TEST_TOKEN",
+        transport=httpx.MockTransport(tasks),
+    )
+    data = await provider.fetch()
+    assert seen_paths == ["/api/v1/tasks", "/api/v1/tasks/all"]
+    assert data["total_open"] == 1 and data["tasks"][0]["title"] == "Legacy"
+
+
+async def test_vikunja_unconfigured(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("VIKUNJA_API_TOKEN", raising=False)
     provider = VikunjaProvider("https://tasks.test")
     with pytest.raises(RuntimeError, match=r"^Vikunja not configured$"):

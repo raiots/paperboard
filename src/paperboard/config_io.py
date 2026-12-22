@@ -47,6 +47,15 @@ def read_dotenv_values(path: Path = Path(".env")) -> dict[str, str]:
     return values
 
 
+def read_secret_env(name: str, dotenv_path: Path = Path(".env")) -> str | None:
+    """Read an environment variable with process os.environ taking precedence over .env."""
+    value = os.getenv(name)
+    if value is not None and value != "":
+        return value
+    fallback = read_dotenv_values(dotenv_path).get(name)
+    return fallback if fallback else None
+
+
 def resolve_config_path(
     explicit_path: str | Path | None,
     dotenv_values: Mapping[str, str],

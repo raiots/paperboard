@@ -1,13 +1,13 @@
 """Beszel system metrics with PocketBase token or password authentication."""
 
 import asyncio
-import os
 from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 from pydantic import BaseModel, Field
 
+from paperboard.config_io import read_secret_env
 from paperboard.providers.cache import NotConfiguredError, TrackedProvider
 
 
@@ -53,8 +53,8 @@ class BeszelProvider(TrackedProvider):
         self._jwt: str | None = None
 
     async def _login(self, client: httpx.AsyncClient) -> str:
-        identity = os.getenv(self._identity_env)
-        password = os.getenv(self._password_env)
+        identity = read_secret_env(self._identity_env)
+        password = read_secret_env(self._password_env)
         if not identity or not password:
             raise NotConfiguredError("Beszel not configured")
         body = {"identity": identity, "password": password}
@@ -70,7 +70,7 @@ class BeszelProvider(TrackedProvider):
         return token
 
     async def _systems(self, client: httpx.AsyncClient) -> list[dict[str, Any]]:
-        direct = os.getenv(self._token_env)
+        direct = read_secret_env(self._token_env)
         token = direct or self._jwt or await self._login(client)
         retried = False
         systems = []

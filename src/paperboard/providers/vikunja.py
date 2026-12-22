@@ -1,15 +1,20 @@
 """Vikunja open tasks ordered by due date, priority, and ID."""
 
 import asyncio
-import os
 from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 
+from paperboard.config_io import read_secret_env
 from paperboard.providers.cache import NotConfiguredError, TrackedProvider
 
-_QUERY = {
+_V2_QUERY = {
+    "filter": "done = false",
+    "sort_by[]": "due_date",
+    "order_by[]": "asc",
+}
+_LEGACY_QUERY = {
     "filter_by[]": "done",
     "filter_value[]": "false",
     "filter_comparator[]": "equals",
@@ -76,7 +81,7 @@ class VikunjaProvider(TrackedProvider):
         self._transport = transport
 
     async def _fetch(self) -> dict[str, Any]:
-        token = os.getenv(self._token_env)
+        token = read_secret_env(self._token_env)
         if not self._base or not token:
             raise NotConfiguredError("Vikunja not configured")
         async with (
@@ -87,11 +92,17 @@ class VikunjaProvider(TrackedProvider):
                 headers={"Authorization": f"Bearer {token}"},
             ) as client,
         ):
+            endpoint = f"{self._base}/api/v1/tasks"
+            query = _V2_QUERY
             tasks = []
             page = 1
             while True:
-                params = _QUERY if page == 1 else {**_QUERY, "page": str(page)}
-                response = await client.get(f"{self._base}/api/v1/tasks/all", params=params)
+                params = query if page == 1 else {**query, "page": str(page)}
+                response = await client.get(endpoint, params=params)
+                if page == 1 and response.status_code in (404, 405):
+                    endpoint = f"{self._base}/api/v1/tasks/all"
+                    query = _LEGACY_QUERY
+                    response = await client.get(endpoint, params=query)
                 response.raise_for_status()
                 items = response.json()
                 if items is None:
