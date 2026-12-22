@@ -1,0 +1,65 @@
+# PaperBoard example configuration.
+# Copy to config.yaml and adjust for a specific machine. Never commit config.yaml.
+
+server:
+  # The terminal is usually used on a trusted LAN. Use 127.0.0.1 for local-only development.
+  host: "0.0.0.0"
+  port: 8000
+
+display:
+  # Use "virtual" for development. Use "waveshare" only on the ROCK 3C with the panel attached.
+  mode: virtual
+  width: 600
+  height: 400
+
+  # E-ink panel protection. In waveshare mode, values below 180 seconds are rejected.
+  min_refresh_interval_seconds: 180
+  default_refresh_interval_seconds: 900
+
+  # Verified ROCK 3C defaults; see docs/HARDWARE_ROCK3C.md before changing these values.
+  hardware:
+    spi_bus: 3
+    spi_device: 0
+    rst_chip: gpiochip3
+    rst_line: 1
+    power_chip: gpiochip3
+    power_line: 3
+    busy_chip: gpiochip3
+    busy_line: 10
+    dc_chip: gpiochip3
+    dc_line: 17
+
+timezone: Asia/Shanghai
+
+# Future scheduler input. Phase 0 validates this shape but does not execute schedules yet.
+schedule:
+  - name: day-dashboard
+    scene: dashboard
+    start: "07:00"
+    end: "18:30"
+    priority: 10
+  - name: evening-tasks
+    scene: tasks
+    start: "18:30"
+    end: "22:30"
+    priority: 20
+  - name: night-monitor
+    scene: monitor
+    start: "22:30"
+    end: "07:00"
+    priority: 5
+
+# Provider settings must not contain secrets. Reference environment variable names instead.
+providers:
+  weather:
+    enabled: false
+    location: ""
+    units: metric
+  vikunja:
+    enabled: false
+    base_url: ""
+    token_env: VIKUNJA_API_TOKEN
+  beszel:
+    enabled: false
+    base_url: ""
+    token_env: BESZEL_API_TOKEN

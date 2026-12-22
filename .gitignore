@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+
+# Virtual environments
+.venv/
+venv/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ty_cache/
+
+# Local configuration and secrets
+.env
+config.yaml
+
+# Runtime data and generated output
+data/
+output/
+*.db
+*.sqlite3
+
+# OS files
+.DS_Store
+Thumbs.db

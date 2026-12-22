@@ -1,0 +1,63 @@
+[build-system]
+requires = ["hatchling>=1.26,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "paperboard"
+version = "0.1.0"
+description = "A programmable physical display terminal for e-ink dashboards"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.117.1,<0.118",
+  "uvicorn[standard]>=0.35.0,<0.36",
+  "pydantic>=2.11.10,<2.12",
+  "pydantic-settings>=2.10.1,<2.11",
+  "pyyaml>=6.0.2,<7",
+  "httpx>=0.28.1,<0.29",
+  "pillow>=11.3,<12",
+  "apscheduler>=3.11.2,<3.11.3",
+]
+
+[project.optional-dependencies]
+hardware = [
+  "spidev>=3.6,<4; sys_platform == 'linux'",
+  "gpiod>=2.3,<2.4; sys_platform == 'linux'",
+]
+
+[project.scripts]
+paperboard = "paperboard.main:run"
+
+[dependency-groups]
+dev = [
+  "pytest>=8.4.2,<9",
+  "pytest-asyncio>=0.26,<0.27",
+  "ruff>=0.14.10,<0.14.11",
+  "ty>=1.0.0,<1.1",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/paperboard"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["paperboard"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+addopts = "--strict-markers"
+
+[tool.ty.environment]
+python-version = "3.12"
+root = ["./src"]
+
+[tool.ty.src]
+include = ["src", "tests"]
