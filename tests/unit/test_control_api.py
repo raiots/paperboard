@@ -63,7 +63,9 @@ def test_manual_preview_and_providers(tmp_path: Path) -> None:
         assert client.post(API + "/refresh").json()["status"] == "rate_limited"
     with TestClient(create_app(config(tmp_path))) as client:
         assert client.get(API + "/scenes").json()["effective_scene"] == "tasks"
-        assert client.get(API + "/providers").json() == []
+        providers = client.get(API + "/providers").json()
+        assert len(providers) == 1
+        assert providers[0]["name"] == "clock" and providers[0]["ok"] is True
         assert client.post(API + "/resume").json()["scene"] == "overview"
 
 

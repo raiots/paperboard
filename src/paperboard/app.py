@@ -20,6 +20,7 @@ from paperboard.config import AppConfig, load_config
 from paperboard.contracts import DisplayDriver, DisplayMode
 from paperboard.core.pipeline import DisplayResult
 from paperboard.drivers import create_display_driver
+from paperboard.providers import build_provider_registry
 from paperboard.renderer.palette import compute_frame_hash
 from paperboard.scheduler import DisplayController, ProviderCache
 
@@ -64,8 +65,11 @@ def create_app(
         driver = create_display_driver(display)
         if driver.mode == DisplayMode.WAVESHARE:
             cooldown = display.preview_path.parent / "waveshare-refresh.lock"
+    providers = (
+        provider_registry if provider_registry is not None else build_provider_registry(app_config)
+    )
     path = Path(state_path) if state_path else display.preview_path.parent / "paperboard.db"
-    control = DisplayController(app_config, driver, provider_registry, path, cooldown)
+    control = DisplayController(app_config, driver, providers, path, cooldown)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
@@ -74,8 +78,7 @@ def create_app(
             await run_sync(control.start)
             async with anyio.create_task_group() as tasks:
                 tasks.start_soon(_run, control)
-                if provider_registry is not None:
-                    tasks.start_soon(_poll_providers, control)
+                tasks.start_soon(_poll_providers, control)
                 try:
                     yield
                 finally:
