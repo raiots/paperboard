@@ -9,6 +9,7 @@ from PIL import Image
 from paperboard.renderer.fonts import load_font, paper, truncate_text, wrap_text
 from paperboard.renderer.palette import SPECTRA_6_COLORS
 from paperboard.scenes import create_default_scene_registry
+from paperboard.scenes.ambient import BreakScene, RestScene
 from paperboard.scenes.companion import companion
 from paperboard.scenes.overview import OverviewScene
 from paperboard.scenes.weather_art import weather_icon, weather_kind
@@ -74,7 +75,7 @@ def sample_data() -> dict[str, Any]:
 
 def test_rendering() -> None:
     registry = create_default_scene_registry()
-    assert len(registry.metadata()) == 6
+    assert len(registry.metadata()) == 8
     for entry in registry.metadata():
         scene = registry.get(entry["name"])
         for data in ({}, sample_data(), dict(request=dict(title="长" * 500, message="W" * 500))):
@@ -83,6 +84,8 @@ def test_rendering() -> None:
             assert image.mode == "RGB"
             colors = image.getcolors(6)
             assert colors and {color for _, color in colors} <= set(SPECTRA_6_COLORS)
+            if entry["name"] in {"break", "rest"}:
+                continue  # Full-bleed illustrations have no paper margins.
             assert all(
                 image.crop(box).getcolors() == [(n, (255, 255, 255))]
                 for box, n in [
@@ -94,6 +97,51 @@ def test_rendering() -> None:
             )
     with pytest.raises(ValueError):
         registry.register(registry.get("tasks"))
+
+
+@pytest.mark.parametrize("scene_type", [BreakScene, RestScene])
+def test_ambient_fallback(tmp_path: Path, scene_type: type[BreakScene]) -> None:
+    scene = scene_type(illustrations_dir=tmp_path)
+    image = scene.render({}, (600, 400))
+    assert image.size == (600, 400)
+    colors = image.getcolors(6)
+    assert colors and {color for _, color in colors} <= set(SPECTRA_6_COLORS)
+    assert image.getpixel((46, 44)) == scene.ink
+    assert image.getpixel((22, 44)) == (0, 0, 0)
+    path = tmp_path / f"{scene.name}_bad.png"
+    path.write_bytes(b"not a PNG")
+    assert scene.render({}, (600, 400)) == image
+    Image.new("1", (6001, 4000)).save(path)
+    assert scene.render({}, (600, 400)) == image
+
+
+def test_ambient_rotation(tmp_path: Path) -> None:
+    red, blue, green = SPECTRA_6_COLORS[3:]
+    for scene in (BreakScene(tmp_path), RestScene(tmp_path)):
+        for index, color in enumerate((red, blue, green)):
+            Image.new("RGB", (51, 69), color).save(tmp_path / f"{scene.name}_{index}.png")
+
+    def frame(scene: BreakScene, **clock: str) -> Image.Image:
+        image = scene.render({"clock": clock}, (600, 400))
+        assert image.size == (600, 400) and image.mode == "RGB"
+        colors = image.getcolors(6)
+        assert colors and {color for _, color in colors} <= set(SPECTRA_6_COLORS)
+        assert image.getpixel((46, 44)) == scene.ink
+        return image
+
+    walk, rest = BreakScene(tmp_path), RestScene(tmp_path)
+    corner = (599, 399)
+    first = frame(walk, time="09:50")
+    assert first.getpixel(corner) == red
+    assert first == frame(walk, time="09:59") == frame(walk)
+    assert frame(walk, iso="2026-01-01T10:50:00+08:00").getpixel(corner) == blue
+    evening = frame(rest, date="2026-01-01", time="20:00")
+    assert evening.getpixel(corner) == blue
+    assert evening == frame(rest, iso="2026-01-01T23:59:00+08:00")
+    morning = frame(rest, iso="2026-01-02T00:00:00+08:00")
+    assert morning.getpixel(corner) == red
+    assert morning == frame(rest, date="2026-01-02", time="08:59")
+    assert frame(rest, date="2026-01-02", time="20:00").getpixel(corner) == green
 
 
 def test_wrapping() -> None:

@@ -3,6 +3,7 @@
 from typing import Any
 
 from paperboard.contracts import Scene
+from paperboard.scenes.ambient import BreakScene, RestScene
 from paperboard.scenes.infrastructure import InfrastructureScene
 from paperboard.scenes.media import CustomScene, MessageScene, PhotoScene
 from paperboard.scenes.overview import OverviewScene
@@ -53,6 +54,8 @@ def create_default_scene_registry() -> SceneRegistry:
         MessageScene(),
         PhotoScene(),
         CustomScene(),
+        BreakScene(),
+        RestScene(),
     ):
         registry.register(scene)
     return registry

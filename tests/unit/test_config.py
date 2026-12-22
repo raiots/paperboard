@@ -76,7 +76,12 @@ def test_config_example_is_valid_and_matches_rock3c_defaults() -> None:
     assert config.display.hardware.power_line == 3
     assert config.display.hardware.busy_line == 10
     assert config.display.hardware.dc_line == 17
-    assert len(config.schedule) == 6
+    assert config.display.default_refresh_interval_seconds == 600
+    assert [(entry.name, entry.priority) for entry in config.schedule] == [
+        ("hourly_break", 20),
+        ("work_overview", 10),
+        ("off_hours_rest", 5),
+    ]
 
 
 def test_simple_environment_overrides(monkeypatch: pytest.MonkeyPatch) -> None:

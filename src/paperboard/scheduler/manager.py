@@ -2,12 +2,12 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from threading import RLock
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from paperboard.config import AppConfig
+from paperboard.config import AppConfig, ScheduleEntry
 from paperboard.scenes import SceneRegistry
 from paperboard.storage import StateStore, TemporaryOverride
 
@@ -62,12 +62,18 @@ class SceneScheduler:
             return None
         return temp
 
+    @staticmethod
+    def _matches(entry: ScheduleEntry, local: time) -> bool:
+        start, end = entry.start, entry.end
+        inside = start <= local < end if start < end else local >= start or local < end
+        if entry.minute_start is not None and entry.minute_end is not None:
+            return inside and entry.minute_start <= local.minute < entry.minute_end
+        return inside
+
     def _automatic(self, now: datetime) -> str:
         local = now.astimezone(ZoneInfo(self.config.timezone)).time()
         for entry in sorted(self.config.schedule, key=lambda item: item.priority, reverse=True):
-            start, end = entry.start, entry.end
-            inside = start <= local < end if start < end else local >= start or local < end
-            if inside and self.registry.enabled(entry.scene):
+            if self._matches(entry, local) and self.registry.enabled(entry.scene):
                 return entry.scene
         if self.registry.enabled("overview"):
             return "overview"

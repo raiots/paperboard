@@ -32,6 +32,13 @@ function card(scene, onToggle) {
   return { panel, update };
 }
 
+function sceneLabel({ minute_start: start, minute_end: end }) {
+  if (start == null || end == null) return "Scene";
+  const minute = value => ":" + String(value).padStart(2, "0");
+  const badge = el("span", "badge ok", `Hourly ${minute(start)}–${minute(end)}`);
+  return el("span", "row", "Scene", badge);
+}
+
 function scheduleEditor({ schedule, timezone }, scenes) {
   const slots = stack();
   const output = feedback();
@@ -47,9 +54,11 @@ function scheduleEditor({ schedule, timezone }, scenes) {
       entries.delete(slot);
       output.textContent = "";
     });
-    const slot = el("div", "slot", field("Start", start), field("End", end), field("Scene", scene), remove);
+    const slot = el("div", "slot", field("Start", start), field("End", end),
+      field(sceneLabel(entry), scene), remove);
     entries.set(slot, () => {
       if (start.value === end.value) throw new Error("Start and end must differ.");
+      // Keep the rule name, priority and minute window attached to this row.
       return { ...entry, start: start.value, end: end.value, scene: scene.value };
     });
     slots.append(slot);

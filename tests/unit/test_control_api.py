@@ -46,7 +46,7 @@ def test_manual_preview_and_providers(tmp_path: Path) -> None:
         assert registry.refreshed
         assert client.get(API + "/providers").json()[0]["ok"]
         data = client.get(API + "/scenes").json()
-        assert len(data["scenes"]) == 6
+        assert len(data["scenes"]) == 8
         assert data["effective_scene"] == "overview"
         assert not data["temporary_active"]
         result = client.post(API + "/scene", json=dict(scene="tasks", refresh=False)).json()
@@ -157,14 +157,16 @@ def test_guarded_configuration(tmp_path: Path) -> None:
         assert client.get(API + "/preview").status_code == 404
         driver.initialize.assert_not_called()
         assert client.post(API + "/refresh").json()["status"] == "displayed"
+        rule = dict(name="hourly_break", scene="break", priority=20, minute_start=50, minute_end=60)
         change = dict(
             display={"min_refresh_interval_seconds": 210},
             timezone="UTC",
-            schedule=[dict(start="23:00", end="07:00", scene="tasks")],
+            schedule=[dict(start="09:00", end="20:00", **rule)],
         )
         result = client.put(API + "/config", json=change)
         assert result.status_code == 200 and "secret-token" not in result.text
         assert client.get(API + "/config").json() == result.json()
+        assert result.json()["schedule"] == [dict(start="09:00:00", end="20:00:00", **rule)]
         assert (
             client.post(API + "/display", json={"type": "message"}).json()["retry_after_seconds"]
             > 200

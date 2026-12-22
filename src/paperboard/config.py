@@ -71,7 +71,7 @@ class DisplayConfig(BaseModel):
 
 
 class ScheduleEntry(BaseModel):
-    """One future automatic-schedule entry; validated now, executed in a later phase."""
+    """A local time range optionally restricted to minutes within each hour."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -79,12 +79,20 @@ class ScheduleEntry(BaseModel):
     scene: str = Field(min_length=1)
     start: time
     end: time
+    minute_start: int | None = Field(default=None, ge=0, le=59)
+    minute_end: int | None = Field(default=None, ge=1, le=60)
     priority: int = 0
 
     @model_validator(mode="after")
     def validate_time_range(self) -> Self:
         if self.start == self.end:
             raise ValueError("schedule start and end must differ")
+        if self.minute_start is None and self.minute_end is None:
+            return self
+        if self.minute_start is None or self.minute_end is None:
+            raise ValueError("minute_start and minute_end must be provided together")
+        if self.minute_start >= self.minute_end:
+            raise ValueError("minute_start must be less than minute_end")
         return self
 
 
