@@ -53,6 +53,7 @@ class DisplayConfig(BaseModel):
     mode: DisplayMode = DisplayMode.VIRTUAL
     width: int = Field(default=600, gt=0)
     height: int = Field(default=400, gt=0)
+    preview_path: Path = Path("data/preview.png")
     min_refresh_interval_seconds: int = Field(default=180, gt=0)
     default_refresh_interval_seconds: int = Field(default=900, gt=0)
     hardware: HardwarePinConfig = Field(default_factory=HardwarePinConfig)

@@ -16,7 +16,7 @@
       <div class="title-block">
         <p class="eyebrow">Programmable display terminal</p>
         <h1>PaperBoard</h1>
-        <p class="tagline">A calm control surface for a persistent e-ink display.</p>
+        <p class="tagline">Monitor your e-ink display and refresh its current frame.</p>
       </div>
       <div class="connection-pill" id="connection-pill" data-state="connecting" aria-live="polite">
         <span class="pulse" aria-hidden="true"></span>
@@ -28,21 +28,31 @@
       <section class="card preview-card" aria-labelledby="preview-title">
         <div class="section-heading">
           <div>
-            <p class="eyebrow">Display</p>
+            <p class="eyebrow">Display · <span id="resolution-label">600 × 400</span></p>
             <h2 id="preview-title">Frame preview</h2>
           </div>
           <span class="pill" id="mode-pill">—</span>
         </div>
 
-        <div class="screen-frame" role="img" aria-label="Placeholder for the 600 by 400 pixel e-ink frame">
-          <div class="screen-content">
-            <span class="screen-kicker" id="resolution-label">600 × 400</span>
-            <strong>Spectra 6</strong>
-            <span>Virtual frame rendering arrives in Phase 2</span>
-          </div>
+        <div class="screen-frame">
+          <img id="preview-image" alt="Current 600 by 400 PaperBoard preview" hidden>
+          <p id="preview-placeholder">Waiting for a frame…</p>
+        </div>
+
+        <div class="refresh-actions">
+          <p id="refresh-feedback" role="status"></p>
+          <button type="button" id="refresh-button">Refresh</button>
         </div>
 
         <dl class="refresh-grid">
+          <div>
+            <dt>Last refresh</dt>
+            <dd id="last-refresh">—</dd>
+          </div>
+          <div>
+            <dt>Frames displayed</dt>
+            <dd id="refresh-count">—</dd>
+          </div>
           <div>
             <dt>Minimum refresh</dt>
             <dd id="min-refresh">—</dd>
@@ -112,7 +122,7 @@
     </main>
 
     <footer class="site-footer">
-      <span>PaperBoard Phase 1 baseline</span>
+      <span>PaperBoard Phase 2 · Display Core</span>
       <span>Vanilla HTML · CSS · JavaScript</span>
     </footer>
   </body>
