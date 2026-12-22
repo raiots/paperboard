@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
 from threading import RLock
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from paperboard.config import AppConfig, ScheduleEntry
@@ -54,6 +54,15 @@ class SceneScheduler:
         updated = self._state.model_copy(update=changes)
         self.store.save_state(updated)
         self._state = updated
+
+    @property
+    def display_rotation(self) -> Literal[0, 180] | None:
+        with self._lock:
+            return self._state.display_rotation
+
+    def set_display_rotation(self, rotation: Literal[0, 180]) -> None:
+        with self._lock:
+            self._save(display_rotation=rotation)
 
     def _active(self, now: datetime) -> TemporaryOverride | None:
         temp = self._state.temporary_override

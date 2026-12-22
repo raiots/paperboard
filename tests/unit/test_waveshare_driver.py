@@ -135,6 +135,35 @@ def test_dither_uses_only_panel_colors() -> None:
     assert {0, 1} <= codes <= {0, 1, 2, 3, 5, 6}
 
 
+def test_rotation_reverses_native_and_landscape_pixels() -> None:
+    portrait = Image.new("RGB", (400, 600), "white")
+    portrait.putpixel((0, 0), (255, 0, 0))
+    portrait.putpixel((399, 599), (0, 0, 255))
+    portrait.putpixel((399, 0), (255, 255, 0))
+    portrait.putpixel((0, 599), (0, 255, 0))
+    middle = bytes([0x11]) * (200 * 598)
+    row = bytes([0x11]) * 198
+    for frame in (portrait, portrait.rotate(-90, expand=True)):
+        standard = pack_spectra6_buffer(frame, 0)
+        flipped = pack_spectra6_buffer(frame, 180)
+        assert standard == b"\x31" + row + b"\x12" + middle + b"\x61" + row + b"\x15"
+        assert flipped == b"\x51" + row + b"\x16" + middle + b"\x21" + row + b"\x13"
+
+
+def test_live_rotation_applies_to_spi_buffer() -> None:
+    bus = FakeBus()
+    driver = WaveshareDisplay(bus=bus, sleep_fn=bus.delay)
+    frame = Image.new("RGB", (600, 400), "white")
+    frame.putpixel((0, 0), (255, 0, 0))
+    driver.set_rotation(180)
+    with pytest.raises(ValueError, match="Rotation"):
+        driver.set_rotation(90)  # ty: ignore[invalid-argument-type]
+    with pytest.raises(ValueError, match="Rotation"):
+        pack_spectra6_buffer(frame, 45)  # ty: ignore[invalid-argument-type]
+    driver.display(frame)
+    assert b"".join(dict(bus.commands)["10"]) == pack_spectra6_buffer(frame, 180)
+
+
 def test_display_and_sleep(panel: tuple[DisplayDriver, FakeBus]) -> None:
     driver, bus = panel
     frame = Image.new("RGB", (600, 400), "blue")

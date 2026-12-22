@@ -140,6 +140,7 @@ def _register_status(app: FastAPI, control: DisplayController) -> None:
             snapshot["last_error"] = "display_failed"
         return dict(
             mode=driver.mode.value,
+            rotation=display.rotation,
             resolution=dict(width=driver.size[0], height=driver.size[1]),
             min_refresh_interval_seconds=display.min_refresh_interval_seconds,
             default_refresh_interval_seconds=display.default_refresh_interval_seconds,

@@ -5,6 +5,7 @@ import math
 import threading
 import time
 from collections.abc import Callable
+from typing import Literal
 
 from PIL import Image
 
@@ -35,12 +36,20 @@ _INIT = (
 )
 
 
-def pack_spectra6_buffer(frame: Image.Image) -> bytes:
+def _validate_rotation(rotation: int) -> None:
+    if rotation not in (0, 180):
+        raise ValueError("Rotation must be 0 or 180 degrees")
+
+
+def pack_spectra6_buffer(frame: Image.Image, rotation: Literal[0, 180] = 0) -> bytes:
     """Dither in panel order and pack left pixels into the high nibbles."""
+    _validate_rotation(rotation)
     if frame.size == _LOGICAL_SIZE:
-        frame = frame.rotate(90, expand=True)
+        frame = frame.rotate(90 + rotation, expand=True)
     elif frame.size != _NATIVE_SIZE:
         raise ValueError("Expected a 600x400 or 400x600 frame")
+    elif rotation:
+        frame = frame.rotate(180)
     palette = Image.new("P", (1, 1))
     palette.putpalette(bytes.fromhex("".join(color[1:] for color in SPECTRA6_COLORS)))
     indexed = frame.convert("RGB").quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG)
@@ -57,6 +66,7 @@ class WaveshareDisplay:
         self,
         pins: HardwarePinConfig | None = None,
         *,
+        rotation: Literal[0, 180] = 0,
         bus: EpdBus | None = None,
         busy_timeout_seconds: float = 45.0,
         sleep_fn: Callable[[float], None] = time.sleep,
@@ -69,8 +79,14 @@ class WaveshareDisplay:
         self._delay = sleep_fn
         self._now = monotonic_fn
         self._lock = threading.Lock()
+        self.set_rotation(rotation)
         self._opened = False
         self._awake = False
+
+    def set_rotation(self, rotation: Literal[0, 180]) -> None:
+        _validate_rotation(rotation)
+        with self._lock:
+            self._rotation = rotation
 
     def _wait_busy(self) -> None:
         deadline = self._now() + self._timeout
@@ -117,7 +133,7 @@ class WaveshareDisplay:
         with self._lock:
             self._initialize()
             try:
-                self._command(0x10, pack_spectra6_buffer(frame))
+                self._command(0x10, pack_spectra6_buffer(frame, self._rotation))
                 self._command(0x04)
                 self._wait_busy()
                 self._command(0x06, b"\x6f\x1f\x17\x27")

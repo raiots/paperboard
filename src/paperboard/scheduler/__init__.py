@@ -47,26 +47,25 @@ class DisplayController:
         self.config = config
         self.driver = driver
         self.providers = providers
-        self.state_path = state_path
-        self.pipeline = _LivePipeline(
-            driver, config.display.min_refresh_interval_seconds, cooldown_path=cooldown_path
+        self.scheduler = SceneScheduler(
+            config, create_default_scene_registry(), StateStore(state_path)
         )
+        self.pipeline = _LivePipeline(
+            driver,
+            config.display.min_refresh_interval_seconds,
+            cooldown_path=cooldown_path,
+            rotation=config.display.rotation,
+        )
+        saved = self.scheduler.display_rotation
+        if saved is not None:
+            self.config.display.rotation = saved
+            self.pipeline.set_rotation(saved)
         self.lock = RLock()
         self.last: Selection | None = None
         self.next_attempt = 0.0
         self.failures = 0
 
         self.pending = False
-        self._scheduler: SceneScheduler | None = None
-
-    @property
-    def scheduler(self) -> SceneScheduler:
-        with self.lock:
-            if self._scheduler is None:
-                self._scheduler = SceneScheduler(
-                    self.config, create_default_scene_registry(), StateStore(self.state_path)
-                )
-            return self._scheduler
 
     def render(self, selection: Selection) -> Image.Image:
         return self.render_scene(selection, self.driver.size)
@@ -106,7 +105,12 @@ class DisplayController:
 
     def configure(self, config: AppConfig) -> None:
         with self.lock:
+            rotation_changed = config.display.rotation != self.config.display.rotation
             self.pipeline.set_interval(config.display.min_refresh_interval_seconds)
+            if rotation_changed:
+                self.scheduler.set_display_rotation(config.display.rotation)
+                self.pipeline.set_rotation(config.display.rotation)
+                self.pending = True
             self.config.display = config.display
             if config.timezone != self.config.timezone:
                 set_tz = getattr(self.providers, "set_timezone", None)
@@ -115,7 +119,7 @@ class DisplayController:
             self.config.timezone = config.timezone
             self.config.schedule = config.schedule
             self.next_attempt = monotonic() + config.display.default_refresh_interval_seconds
-            if self.pending and self.pipeline.snapshot().last_refresh_at:
+            if rotation_changed or (self.pending and self.pipeline.snapshot().last_refresh_at):
                 self.next_attempt = 0
 
     def tick(self) -> None:

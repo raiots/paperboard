@@ -11,6 +11,8 @@ display:
   mode: virtual
   width: 600
   height: 400
+  # Physical panel orientation (0 or 180 degrees). Saved dashboard settings take precedence.
+  rotation: 0
 
   # E-ink panel protection. In waveshare mode, values below 180 seconds are rejected.
   min_refresh_interval_seconds: 180

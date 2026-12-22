@@ -16,6 +16,52 @@ from paperboard.storage import StateStore
 SCENES = "/api/v1/scenes"
 
 
+def test_rotation_queues_refresh_and_survives_scene_updates_and_restart(tmp_path: Path) -> None:
+    db = tmp_path / "state.db"
+    driver = Mock(mode=DisplayMode.WAVESHARE, size=(600, 400))
+    app = create_app(AppConfig(), driver, state_path=db)
+    client = TestClient(app)
+    control = app.state.control
+    control.start()  # Drive the scheduler explicitly without racing its background loop.
+    assert client.get("/api/v1/status").json()["rotation"] == 0
+    for invalid in (45, 90):
+        response = client.put("/api/v1/config", json={"display": {"rotation": invalid}})
+        assert response.status_code == 422
+    client.post("/api/v1/scene", json={"scene": "tasks", "refresh": False})
+    response = client.put("/api/v1/config", json={"display": {"rotation": 180}})
+    assert response.status_code == 200
+    assert response.json()["display"]["rotation"] == 180
+    status = client.get("/api/v1/status").json()
+    assert status["rotation"] == 180 and status["pending_refresh"]
+    assert status["next_attempt_seconds"] == 0
+    driver.set_rotation.assert_called_once_with(180)
+    driver.display.assert_not_called()
+    control.tick()
+    driver.display.assert_called_once()
+    assert not client.get("/api/v1/status").json()["pending_refresh"]
+    client.post(f"{SCENES}/photo/enabled", json={"enabled": False})
+
+    restored = Mock(mode=DisplayMode.WAVESHARE, size=(600, 400))
+    client = TestClient(create_app(AppConfig(), restored, state_path=db))
+    assert client.get("/api/v1/config").json()["display"]["rotation"] == 180
+    restored.set_rotation.assert_called_once_with(180)
+    restored.display.assert_not_called()
+    status = client.get("/api/v1/status").json()
+    assert status["rotation"] == 180 and status["active_scene"] == "tasks"
+    assert StateStore(db).load_state().disabled_scenes == ("photo",)
+
+
+def test_saved_zero_rotation_overrides_config_on_restart(tmp_path: Path) -> None:
+    db = tmp_path / "state.db"
+    config = AppConfig()
+    config.display.rotation = 180
+    client = TestClient(create_app(config.model_copy(deep=True), state_path=db))
+    assert client.get("/api/v1/status").json()["rotation"] == 180
+    assert client.put("/api/v1/config", json={"display": {"rotation": 0}}).status_code == 200
+    restarted = TestClient(create_app(config, state_path=db))
+    assert restarted.get("/api/v1/config").json()["display"]["rotation"] == 0
+
+
 def test_scene_previews_use_cache_without_waking_display(tmp_path: Path) -> None:
     driver = Mock(mode=DisplayMode.WAVESHARE, size=(600, 400))
     cache = Mock()

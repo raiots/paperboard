@@ -48,6 +48,7 @@ class DisplayPipeline:
         now_fn: Callable[[], datetime] = lambda: datetime.now(UTC),
         cooldown_path: Path | None = None,
         wall_clock_fn: Callable[[], float] | None = None,
+        rotation: Literal[0, 180] = 0,
     ) -> None:
         if (
             driver.mode == DisplayMode.WAVESHARE
@@ -68,12 +69,25 @@ class DisplayPipeline:
             else None
         )
         self._lock = Lock()
+        self._rotation: Literal[0, 180] = 0
+        if rotation:
+            self.set_rotation(rotation)
+        self._last_displayed_rotation: int | None = None
         self._last_frame_hash: str | None = None
         self._last_refresh_monotonic: float | None = None
         self._last_refresh_at: datetime | None = None
         self._refresh_count = 0
         self._last_png_bytes: bytes | None = None
         self._last_error: str | None = None
+
+    def set_rotation(self, rotation: Literal[0, 180]) -> None:
+        if rotation not in (0, 180):
+            raise ValueError("Rotation must be 0 or 180 degrees")
+        with self._lock:
+            set_rotation = getattr(self._driver, "set_rotation", None)
+            if callable(set_rotation):
+                set_rotation(rotation)
+            self._rotation = rotation
 
     def submit_frame(
         self,
@@ -88,7 +102,11 @@ class DisplayPipeline:
         with self._lock:
             guard_ctx = self._cooldown.locked() if self._cooldown is not None else nullcontext(None)
             with guard_ctx as persisted:
-                if not force and frame_hash == self._last_frame_hash:
+                if (
+                    not force
+                    and frame_hash == self._last_frame_hash
+                    and self._rotation == self._last_displayed_rotation
+                ):
                     return DisplayResult(status="skipped_duplicate", frame_hash=frame_hash)
                 # Force affects deduplication only. All drivers honor their full cooldown.
                 remaining = self._remaining_cooldown(persisted)
@@ -142,6 +160,7 @@ class DisplayPipeline:
             return DisplayResult(status="error", frame_hash=frame_hash, error=error)
 
         self._last_frame_hash = frame_hash
+        self._last_displayed_rotation = self._rotation
         self._last_refresh_monotonic = self._monotonic()
         self._last_refresh_at = self._now()
         self._refresh_count += 1
