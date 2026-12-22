@@ -57,14 +57,20 @@ def test_public_config_is_present_and_does_not_leak_secret_values() -> None:
 
 
 def test_root_serves_vanilla_dashboard() -> None:
-    response = make_client().get("/")
+    client = make_client()
+    response = client.get("/")
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
+    assert response.headers["cache-control"] == "no-cache"
     assert "<title>PaperBoard</title>" in response.text
     assert '<script type="module" src="./scripts/main.js"></script>' in response.text
     assert "./styles/tokens.css" in response.text
     assert "./styles/base.css" in response.text
+
+    script = client.get("/scripts/pages/settings.js")
+    assert script.status_code == 200
+    assert script.headers["cache-control"] == "no-cache"
 
 
 def test_startup_preview_matches_disk_status_and_spectra_inks(tmp_path: Path) -> None:

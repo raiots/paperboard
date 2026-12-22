@@ -13,6 +13,7 @@ import anyio
 from anyio.to_thread import run_sync
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.staticfiles import StaticFiles
+from starlette.types import Scope
 
 from paperboard import __version__
 from paperboard.api.routes import control_routes
@@ -23,6 +24,15 @@ from paperboard.drivers import create_display_driver
 from paperboard.providers import build_provider_registry
 from paperboard.renderer.palette import compute_frame_hash
 from paperboard.scheduler import DisplayController, ProviderCache
+
+
+class _RevalidatingStaticFiles(StaticFiles):
+    """Require ETag/Last-Modified revalidation so updated ES modules load immediately."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
 
 
 async def _refresh_providers(control: DisplayController) -> None:
@@ -93,7 +103,7 @@ def create_app(
     _register_status(app, control)
     web_dir = Path(__file__).resolve().parents[2] / "web"
     if web_dir.is_dir():
-        app.mount("/", StaticFiles(directory=web_dir, html=True), name="web")
+        app.mount("/", _RevalidatingStaticFiles(directory=web_dir, html=True), name="web")
     return app
 
 
