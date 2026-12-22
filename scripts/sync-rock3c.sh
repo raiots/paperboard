@@ -3,8 +3,26 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
-REMOTE="${PAPERBOARD_REMOTE:-radxa@100.101.21.24}"
-REMOTE_DIR="${PAPERBOARD_REMOTE_DIR:-~/paperboard}"
+
+read_dotenv_var() {
+  local key="$1"
+  local file="${REPO_ROOT}/.env"
+  [[ -f "$file" ]] || return 0
+  local line
+  line="$(grep -E "^(export[[:space:]]+)?${key}=" "$file" | tail -n 1 || true)"
+  [[ -n "$line" ]] || return 0
+  line="${line#*=}"
+  line="${line%\"}"
+  line="${line#\"}"
+  line="${line%\'}"
+  line="${line#\'}"
+  printf '%s' "$line"
+}
+
+REMOTE="${PAPERBOARD_REMOTE:-$(read_dotenv_var PAPERBOARD_REMOTE)}"
+REMOTE="${REMOTE:-radxa@rock-3c.local}"
+REMOTE_DIR="${PAPERBOARD_REMOTE_DIR:-$(read_dotenv_var PAPERBOARD_REMOTE_DIR)}"
+REMOTE_DIR="${REMOTE_DIR:-~/paperboard}"
 MODE="sync"
 MODE_EXPLICIT=0
 HARDWARE=0
@@ -22,8 +40,8 @@ Modes:
   --hardware   Install the Linux-only hardware extra during uv sync
 
 Environment:
-  PAPERBOARD_REMOTE       SSH target (default: radxa@100.101.21.24)
-  PAPERBOARD_REMOTE_DIR   Remote directory (default: ~/paperboard)
+  PAPERBOARD_REMOTE       SSH target (default: .env or radxa@rock-3c.local)
+  PAPERBOARD_REMOTE_DIR   Remote directory (default: .env or ~/paperboard)
 USAGE
 }
 

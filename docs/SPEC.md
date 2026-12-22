@@ -467,7 +467,7 @@ uv run paperboard
 ./scripts/sync-rock3c.sh --run --hardware
 ```
 
-代码用 `rsync` 同步到 `radxa@100.101.21.24:~/paperboard`；远端直接用 `/home/radxa/.local/bin/uv` 创建环境并运行。`.env` 与 `config.yaml` 是机器本地文件，不随仓库覆盖。
+代码用 `rsync` 同步到 ROCK 3C（默认 `radxa@rock-3c.local:~/paperboard`，可通过 `PAPERBOARD_REMOTE` 覆盖）；远端直接用 `/home/radxa/.local/bin/uv` 创建环境并运行。`.env` 与 `config.yaml` 是机器本地文件，不随仓库覆盖。
 
 ### Production（Phase 7 目标）
 

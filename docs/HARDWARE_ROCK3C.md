@@ -10,7 +10,7 @@
 - 用户：`radxa`
 - 用户组：`gpio`、`spidev`、`docker`
 - 当前部署方式：不用 Docker，直接同步源码后用 `uv` 运行
-- 远端目录：`radxa@100.101.21.24:~/paperboard`
+- 远端目录：`radxa@<rock3c-host>:~/paperboard`（默认 `radxa@rock-3c.local:~/paperboard`，可在 `.env` 通过 `PAPERBOARD_REMOTE` 指定）
 
 ## 2. 显示模组
 

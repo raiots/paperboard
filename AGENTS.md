@@ -95,7 +95,7 @@ uv run ty check
 ./scripts/sync-rock3c.sh --run --hardware
 ```
 
-脚本默认同步到 `radxa@100.101.21.24:~/paperboard`，可用 `PAPERBOARD_REMOTE` 与 `PAPERBOARD_REMOTE_DIR` 覆盖。远端命令会显式加入 `PATH="$HOME/.local/bin:$PATH"` 以找到 `uv`。
+脚本默认同步到 `radxa@rock-3c.local:~/paperboard`，可在环境变量或本机 `.env` 中通过 `PAPERBOARD_REMOTE` 与 `PAPERBOARD_REMOTE_DIR` 覆盖。远端命令会显式加入 `PATH="$HOME/.local/bin:$PATH"` 以找到 `uv`。
 
 ## 6. Git 纪律
 
