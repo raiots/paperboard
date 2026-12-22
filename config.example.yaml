@@ -2,8 +2,8 @@
 # Copy to config.yaml and adjust for a specific machine. Never commit config.yaml.
 
 server:
-  # The terminal is usually used on a trusted LAN. Use 127.0.0.1 for local-only development.
-  host: "0.0.0.0"
+  # Safe local-only default. Set to "0.0.0.0" only when exposing on a trusted LAN.
+  host: "127.0.0.1"
   port: 8000
 
 display:

@@ -9,11 +9,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from paperboard.config_io import (
     apply_environment_overrides,
-    read_environment_overrides,
+    read_dotenv_values,
     read_yaml_config,
+    resolve_config_path,
 )
 from paperboard.contracts import DisplayMode
-from paperboard.redaction import redact_sensitive
+from paperboard.redaction import redact_public_config
 
 MIN_WAVESHARE_REFRESH_SECONDS = 180
 
@@ -107,14 +108,14 @@ class AppConfig(BaseModel):
         return value
 
     def to_public_dict(self) -> dict[str, Any]:
-        """Serialize configuration with recursively redacted sensitive values."""
-        return redact_sensitive(self.model_dump(mode="json"))
+        """Serialize configuration with allowlisted providers and redacted secrets."""
+        return redact_public_config(self.model_dump(mode="json"))
 
 
 def load_config(path: str | Path | None = None) -> AppConfig:
     """Load YAML configuration, apply ``PAPERBOARD_*`` overrides, and validate it."""
-    overrides = read_environment_overrides()
-    config_path = Path(path or overrides.config or "config.yaml")
+    dotenv_values = read_dotenv_values()
+    config_path = resolve_config_path(path, dotenv_values)
     raw = read_yaml_config(config_path)
-    apply_environment_overrides(raw, overrides)
+    apply_environment_overrides(raw, dotenv_values)
     return AppConfig.model_validate(raw)

@@ -94,13 +94,33 @@ def test_simple_environment_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_dotenv_can_select_config_file_and_override_scalar_values(tmp_path: Path) -> None:
     (tmp_path / "custom.yaml").write_text("server:\n  host: 192.0.2.20\n", encoding="utf-8")
     (tmp_path / ".env").write_text(
-        "PAPERBOARD_CONFIG=custom.yaml\nPAPERBOARD_PORT=8125\n", encoding="utf-8"
+        "PAPERBOARD_CONFIG=custom.yaml\n"
+        "PAPERBOARD_PORT=8125\n"
+        "PAPERBOARD_DISPLAY__MIN_REFRESH_INTERVAL_SECONDS=45\n",
+        encoding="utf-8",
     )
 
     config = load_config()
 
     assert config.server.host == "192.0.2.20"
     assert config.server.port == 8125
+    assert config.display.min_refresh_interval_seconds == 45
+
+
+def test_process_env_beats_dotenv_even_across_nested_and_simple_forms(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / ".env").write_text(
+        "PAPERBOARD_DISPLAY_MODE=virtual\nPAPERBOARD_HOST=192.0.2.99\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PAPERBOARD_DISPLAY__MODE", "waveshare")
+    monkeypatch.setenv("PAPERBOARD_SERVER__HOST", "127.0.0.1")
+
+    config = load_config()
+
+    assert config.display.mode == "waveshare"
+    assert config.server.host == "127.0.0.1"
 
 
 def test_nested_environment_override(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -128,7 +148,12 @@ def test_public_config_recursively_redacts_sensitive_values() -> None:
     config = AppConfig(
         providers={
             "vikunja": {
+                "enabled": True,
+                "base_url": "https://alice:topsecret@vikunja.local:8443/api/v1",
                 "api_token": "secret-token",
+                "apiKey": "camel-secret",
+                "authorization": "Bearer xyz",
+                "custom_unlisted_field": "hidden-by-default",
                 "token_env": "VIKUNJA_API_TOKEN",
                 "nested": {"password": "secret-password", "access_key": "secret-key"},
             }
@@ -138,7 +163,12 @@ def test_public_config_recursively_redacts_sensitive_values() -> None:
     public = config.to_public_dict()
     provider = public["providers"]["vikunja"]
 
+    assert provider["enabled"] is True
+    assert provider["base_url"] == "https://redacted@vikunja.local:8443/api/v1"
     assert provider["api_token"] == "[redacted]"
+    assert provider["apiKey"] == "[redacted]"
+    assert provider["authorization"] == "[redacted]"
+    assert provider["custom_unlisted_field"] == "[redacted]"
     assert provider["token_env"] == "VIKUNJA_API_TOKEN"
     assert provider["nested"]["password"] == "[redacted]"
     assert provider["nested"]["access_key"] == "[redacted]"
