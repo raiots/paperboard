@@ -116,6 +116,8 @@ ROCK 3C 已安装用户级 `uv`：`/home/radxa/.local/bin/uv`。非交互 SSH �
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
+仓库根目录的 `.python-version` 固定为 `3.12`（对应 `pyproject.toml` 中的 `>=3.12,<3.14`），避免远端 `uv` 自动拉取尚未提供预编译 wheel 的 Python 3.14 而在 ARM64 上触发 `pydantic-core` Rust 编译。
+
 推荐流程：
 
 ```bash

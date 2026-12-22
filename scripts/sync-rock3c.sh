@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 REMOTE="${PAPERBOARD_REMOTE:-radxa@100.101.21.24}"
 REMOTE_DIR="${PAPERBOARD_REMOTE_DIR:-~/paperboard}"
 MODE="sync"
@@ -55,20 +57,54 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
+if [[ ! -f "${REPO_ROOT}/pyproject.toml" ]]; then
+  echo "error: repository root ${REPO_ROOT} is missing pyproject.toml" >&2
+  exit 1
+fi
+
+REMOTE_HOME="$(ssh "$REMOTE" 'printf %s "$HOME"')"
+if [[ -z "$REMOTE_HOME" ]]; then
+  echo "error: failed to resolve remote HOME on ${REMOTE}" >&2
+  exit 1
+fi
+
 resolve_remote_dir() {
-  if [[ "$REMOTE_DIR" == '~/'* ]]; then
-    local remote_home
-    remote_home="$(ssh "$REMOTE" 'printf %s "$HOME"')"
-    printf '%s/%s\n' "$remote_home" "${REMOTE_DIR:2}"
+  local raw="$1"
+  if [[ "$raw" == "~" ]]; then
+    printf '%s\n' "$REMOTE_HOME"
+  elif [[ "$raw" == '~/'* ]]; then
+    printf '%s/%s\n' "$REMOTE_HOME" "${raw:2}"
   else
-    printf '%s\n' "$REMOTE_DIR"
+    printf '%s\n' "$raw"
   fi
 }
 
-RESOLVED_REMOTE_DIR="$(resolve_remote_dir)"
+RESOLVED_REMOTE_DIR="$(resolve_remote_dir "$REMOTE_DIR")"
+RESOLVED_REMOTE_DIR="${RESOLVED_REMOTE_DIR%/}"
+
+if [[ -z "$RESOLVED_REMOTE_DIR" || "$RESOLVED_REMOTE_DIR" != /* ]]; then
+  echo "error: remote directory must resolve to an absolute path: ${REMOTE_DIR}" >&2
+  exit 2
+fi
+if [[ "$RESOLVED_REMOTE_DIR" == "/" || "$RESOLVED_REMOTE_DIR" == "$REMOTE_HOME" ]]; then
+  echo "error: refusing to sync with --delete into protected directory: ${RESOLVED_REMOTE_DIR}" >&2
+  exit 2
+fi
+if [[ "$RESOLVED_REMOTE_DIR" =~ (^|/)\.\.(/|$) || "$RESOLVED_REMOTE_DIR" =~ (^|/)\.(/|$) ]]; then
+  echo "error: refusing relative traversal segments in remote directory: ${RESOLVED_REMOTE_DIR}" >&2
+  exit 2
+fi
+
+REMOTE_DIR_QUOTED=""
+printf -v REMOTE_DIR_QUOTED '%q' "$RESOLVED_REMOTE_DIR"
+
+# Guard --delete: refuse to wipe a non-empty remote directory lacking the PaperBoard marker.
+ssh "$REMOTE" "dir=$REMOTE_DIR_QUOTED; if [ -e \"\$dir\" ] && [ ! -d \"\$dir\" ]; then echo 'error: remote target exists and is not a directory' >&2; exit 3; fi; if [ -d \"\$dir\" ] && [ -n \"\$(ls -A \"\$dir\")\" ] && [ ! -f \"\$dir/pyproject.toml\" ]; then echo 'error: refusing --delete on non-empty directory without pyproject.toml' >&2; exit 3; fi"
+
 RSYNC_EXCLUDES=(
   --exclude=.git/
   --exclude=.venv/
+  --exclude=venv/
   --exclude=__pycache__/
   --exclude=.pytest_cache/
   --exclude=.ruff_cache/
@@ -76,13 +112,15 @@ RSYNC_EXCLUDES=(
   --exclude=.ty_cache/
   --exclude=data/
   --exclude=output/
+  --exclude=*.db
+  --exclude=*.sqlite3
   --exclude=.env
   --exclude=config.yaml
   --exclude=.DS_Store
 )
 
-echo "Syncing to ${REMOTE}:${RESOLVED_REMOTE_DIR}"
-rsync -avz --delete "${RSYNC_EXCLUDES[@]}" ./ "${REMOTE}:${RESOLVED_REMOTE_DIR}/"
+echo "Syncing ${REPO_ROOT} -> ${REMOTE}:${RESOLVED_REMOTE_DIR}"
+rsync -avz --delete "${RSYNC_EXCLUDES[@]}" "${REPO_ROOT}/" "${REMOTE}:${RESOLVED_REMOTE_DIR}/"
 
 if [[ "$MODE" == "sync" ]]; then
   echo "Sync complete."
@@ -99,9 +137,6 @@ if [[ "$MODE" == "test" ]]; then
 else
   REMOTE_COMMAND="$UV_SYNC_COMMAND && uv run paperboard"
 fi
-
-REMOTE_DIR_QUOTED=""
-printf -v REMOTE_DIR_QUOTED '%q' "$RESOLVED_REMOTE_DIR"
 
 echo "Running remote command in ${RESOLVED_REMOTE_DIR}: $REMOTE_COMMAND"
 ssh "$REMOTE" "export PATH=\"\$HOME/.local/bin:\$PATH\"; cd $REMOTE_DIR_QUOTED && $REMOTE_COMMAND"
