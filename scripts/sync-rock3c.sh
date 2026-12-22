@@ -56,7 +56,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 resolve_remote_dir() {
-  if [[ "$REMOTE_DIR" == ~/* ]]; then
+  if [[ "$REMOTE_DIR" == '~/'* ]]; then
     local remote_home
     remote_home="$(ssh "$REMOTE" 'printf %s "$HOME"')"
     printf '%s/%s\n' "$remote_home" "${REMOTE_DIR:2}"
