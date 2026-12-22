@@ -1,13 +1,15 @@
 """Control routes. Sync handlers run in Starlette's AnyIO worker pool."""
 
 from datetime import timedelta
+from io import BytesIO
 from typing import Any
 
 from anyio.to_thread import run_sync
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 
-from paperboard.api import Display, Manual, Settings, read_form, save_upload
+from paperboard.api import Display, Manual, SceneEnabled, Settings, read_form, save_upload
 from paperboard.core.pipeline import DisplayResult
+from paperboard.renderer.palette import prepare_frame
 from paperboard.scheduler import DisplayController, Selection
 
 
@@ -53,13 +55,45 @@ def _display(control: DisplayController, request: Display) -> dict[str, Any]:
         return _receipt(control, selected, control.refresh())
 
 
+def _scene_preview(control: DisplayController, scene_name: str) -> Response:
+    try:
+        image = control.render_scene(Selection(scene_name, "automatic"), (600, 400))
+    except KeyError as exc:
+        raise HTTPException(404, "Unknown scene") from exc
+    stream = BytesIO()
+    prepare_frame(image).save(stream, format="PNG")
+    return Response(
+        stream.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"}
+    )
+
+
 def control_routes(control: DisplayController) -> APIRouter:
     router = APIRouter(prefix="/api/v1")
 
     @router.get("/scenes")
     def scenes() -> dict[str, Any]:
-        scheduler = control.scheduler
-        return {"scenes": scheduler.registry.metadata(), **scheduler.current().metadata()}
+        with control.lock:
+            scheduler = control.scheduler
+            return {"scenes": scheduler.registry.metadata(), **scheduler.current().metadata()}
+
+    @router.get("/scenes/{scene_name}/preview")
+    async def scene_preview(scene_name: str) -> Response:
+        return await run_sync(_scene_preview, control, scene_name)
+
+    @router.post("/scenes/{scene_name}/enabled")
+    def set_enabled(scene_name: str, request: SceneEnabled) -> dict[str, Any]:
+        with control.lock:
+            try:
+                control.scheduler.set_enabled(scene_name, request.enabled)
+            except KeyError as exc:
+                raise HTTPException(404, "Unknown scene") from exc
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            return scenes()
+
+    @router.get("/uploads")
+    def uploads() -> dict[str, list[dict[str, str]]]:
+        return {"uploads": control.scheduler.store.list_uploads()}
 
     @router.get("/providers")
     def providers() -> list[Any]:
