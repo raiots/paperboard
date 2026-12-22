@@ -8,7 +8,8 @@ from typing import Any
 import httpx
 import pytest
 
-from paperboard.providers import cache
+from paperboard.config import AppConfig
+from paperboard.providers import build_provider_registry, cache
 from paperboard.providers.beszel import BeszelProvider
 from paperboard.providers.cache import ProviderRegistry
 from paperboard.providers.clock import ClockProvider
@@ -362,3 +363,83 @@ async def test_beszel_retry_is_bounded_and_redacted(monkeypatch: pytest.MonkeyPa
     assert calls == ["POST", "GET", "POST", "GET"]
     assert failure.stale and failure.status.message == "HTTP 401"
     assert (await provider.health()).message == "HTTP 401"
+
+
+async def test_factory_defaults_and_unconfigured_services() -> None:
+    registry = build_provider_registry(AppConfig(timezone="UTC"))
+    assert registry.names() == ("clock",)
+    await registry.refresh_all()
+    assert registry.collect_data()["clock"]["timezone"] == "UTC"
+    registry = build_provider_registry(
+        AppConfig(
+            providers={
+                "clock": {"enabled": False},
+                "weather": {"enabled": False},
+                "beszel": {"enabled": True},
+                "vikunja": {"enabled": True},
+                "custom": {"enabled": True},
+            }
+        )
+    )
+    assert registry.names() == ("vikunja", "beszel")
+    await registry.refresh_all()
+    assert all(s.message == "Not configured" for s in registry.statuses())
+    assert registry.collect_data() == {}
+
+
+async def test_factory_intervals(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+
+    async def record(provider: cache.TrackedProvider) -> dict[str, Any]:
+        calls.append(provider.name)
+        return {}
+
+    monkeypatch.setattr(cache.TrackedProvider, "fetch", record)
+    registry = build_provider_registry(
+        AppConfig(
+            providers={
+                name: {"enabled": True} for name in ("clock", "weather", "vikunja", "beszel")
+            }
+        )
+    )
+    for seconds, expected in [
+        (0, ["clock", "weather", "vikunja", "beszel"]),
+        (29, []),
+        (30, ["clock"]),
+        (60, ["clock", "beszel"]),
+        (300, ["clock", "vikunja", "beszel"]),
+        (1800, ["clock", "weather", "vikunja", "beszel"]),
+    ]:
+        monkeypatch.setattr(cache, "monotonic", lambda seconds=seconds: seconds)
+        calls.clear()
+        await registry.refresh_all()
+        assert calls == expected
+
+
+async def test_factory_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
+    registry = build_provider_registry(
+        AppConfig(
+            providers={
+                "clock": {"timezone": "UTC", "interval_seconds": 0},
+                "vikunja": {
+                    "enabled": True,
+                    "token_env": "TASK_TOKEN",
+                    "base_url": "https://tasks.test",
+                    "max_tasks": 1,
+                    "timeout_seconds": 2.5,
+                },
+            }
+        )
+    )
+    monkeypatch.setenv("TASK_TOKEN", "fixture")
+
+    async def respond(self: httpx.AsyncHTTPTransport, request: httpx.Request) -> httpx.Response:
+        assert request.headers["Authorization"] == "Bearer fixture"
+        assert request.extensions["timeout"]["read"] == 2.5
+        return httpx.Response(200, json=[{"id": 1, "title": "A"}, {"id": 2, "title": "B"}])
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", respond)
+    await registry.refresh_all()
+    data = registry.collect_data()
+    assert data["clock"]["timezone"] == "UTC"
+    assert len(data["vikunja"]["tasks"]) == 1
