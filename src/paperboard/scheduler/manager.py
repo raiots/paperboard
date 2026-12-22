@@ -44,7 +44,7 @@ class SceneScheduler:
         registry.disabled.update(self._state.disabled_scenes)
         self.current()
 
-    def _instant(self) -> datetime:
+    def now(self) -> datetime:
         now = self._now()
         if now.tzinfo is None:
             now = now.replace(tzinfo=ZoneInfo(self.config.timezone))
@@ -75,7 +75,7 @@ class SceneScheduler:
 
     def current(self) -> Selection:
         with self._lock:
-            now = self._instant()
+            now = self.now()
             temp = self._active(now)
             manual = self._state.manual_scene
             if temp:
@@ -117,7 +117,7 @@ class SceneScheduler:
             self._check(scene)
             if duration_seconds <= 0:
                 raise ValueError("Temporary content requires a positive duration")
-            now = self._instant()
+            now = self.now()
             active = self._active(now)
             if active and active.priority > priority:
                 return False
