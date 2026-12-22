@@ -4,6 +4,7 @@ from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock
 
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -12,6 +13,11 @@ from paperboard.app import create_app
 from paperboard.config import AppConfig, DisplayConfig
 from paperboard.contracts import DisplayMode
 from paperboard.renderer.palette import SPECTRA_6_COLORS, compute_frame_hash
+
+
+@pytest.fixture(autouse=True)
+def isolate_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
 
 
 def make_client(config: AppConfig | None = None) -> TestClient:
@@ -34,8 +40,8 @@ def test_status_reports_runtime_and_display_baseline() -> None:
     assert payload["resolution"] == {"width": 600, "height": 400}
     assert payload["min_refresh_interval_seconds"] == 180
     assert payload["default_refresh_interval_seconds"] == 900
-    assert payload["active_scene"] is None
-    assert payload["scene_state"] == "idle"
+    assert payload["active_scene"] == "overview"
+    assert payload["scene_state"] == "automatic"
     assert payload["uptime_seconds"] >= 0
 
 
