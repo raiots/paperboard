@@ -15,6 +15,7 @@ ENV_PREFIX = "PAPERBOARD_"
 class _EnvironmentOverrides(BaseSettings):
     model_config = SettingsConfigDict(env_prefix=ENV_PREFIX, env_file=".env", extra="ignore")
 
+    config: str | None = None
     display_mode: DisplayMode | None = None
     host: str | None = None
     port: int | None = None
@@ -35,14 +36,21 @@ def read_yaml_config(path: Path) -> dict[str, Any]:
     return data
 
 
-def apply_environment_overrides(raw: dict[str, Any]) -> None:
+def read_environment_overrides() -> _EnvironmentOverrides:
+    """Read simple environment overrides, including supported dotenv values."""
+    return _EnvironmentOverrides()
+
+
+def apply_environment_overrides(
+    raw: dict[str, Any], overrides: _EnvironmentOverrides | None = None
+) -> None:
     """Apply documented simple variables and generic double-underscore variables."""
+    overrides = overrides or read_environment_overrides()
     _apply_nested_env_overrides(raw)
-    _apply_simple_env_overrides(raw)
+    _apply_simple_env_overrides(raw, overrides)
 
 
-def _apply_simple_env_overrides(raw: dict[str, Any]) -> None:
-    overrides = _EnvironmentOverrides()
+def _apply_simple_env_overrides(raw: dict[str, Any], overrides: _EnvironmentOverrides) -> None:
     if overrides.display_mode is not None:
         _set_nested(raw, ("display", "mode"), overrides.display_mode.value)
     if overrides.host is not None:

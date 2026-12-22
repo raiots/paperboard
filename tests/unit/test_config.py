@@ -91,6 +91,18 @@ def test_simple_environment_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
     assert config.server.port == 8123
 
 
+def test_dotenv_can_select_config_file_and_override_scalar_values(tmp_path: Path) -> None:
+    (tmp_path / "custom.yaml").write_text("server:\n  host: 192.0.2.20\n", encoding="utf-8")
+    (tmp_path / ".env").write_text(
+        "PAPERBOARD_CONFIG=custom.yaml\nPAPERBOARD_PORT=8125\n", encoding="utf-8"
+    )
+
+    config = load_config()
+
+    assert config.server.host == "192.0.2.20"
+    assert config.server.port == 8125
+
+
 def test_nested_environment_override(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PAPERBOARD_DISPLAY__MIN_REFRESH_INTERVAL_SECONDS", "30")
     monkeypatch.setenv("PAPERBOARD_SERVER__HOST", "192.0.2.10")

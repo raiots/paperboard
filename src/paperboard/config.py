@@ -1,6 +1,5 @@
 """Validated application configuration with YAML and environment overrides."""
 
-import os
 from datetime import time
 from pathlib import Path
 from typing import Any, Self
@@ -8,7 +7,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from paperboard.config_io import ENV_PREFIX, apply_environment_overrides, read_yaml_config
+from paperboard.config_io import (
+    apply_environment_overrides,
+    read_environment_overrides,
+    read_yaml_config,
+)
 from paperboard.contracts import DisplayMode
 from paperboard.redaction import redact_sensitive
 
@@ -110,7 +113,8 @@ class AppConfig(BaseModel):
 
 def load_config(path: str | Path | None = None) -> AppConfig:
     """Load YAML configuration, apply ``PAPERBOARD_*`` overrides, and validate it."""
-    config_path = Path(path or os.environ.get(f"{ENV_PREFIX}CONFIG", "config.yaml"))
+    overrides = read_environment_overrides()
+    config_path = Path(path or overrides.config or "config.yaml")
     raw = read_yaml_config(config_path)
-    apply_environment_overrides(raw)
+    apply_environment_overrides(raw, overrides)
     return AppConfig.model_validate(raw)
