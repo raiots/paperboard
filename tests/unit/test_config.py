@@ -45,8 +45,7 @@ display:
   width: 600
   height: 400
 schedule:
-  - name: day-dashboard
-    scene: dashboard
+  - scene: overview
     start: "07:00"
     end: "18:30"
     priority: 10
@@ -61,6 +60,8 @@ providers:
 
     assert config.server.host == "0.0.0.0"
     assert config.server.port == 8123
+    assert config.schedule[0].name is None
+    assert config.schedule[0].scene == "overview"
     assert config.schedule[0].start == time(7, 0)
     assert config.schedule[0].end == time(18, 30)
     assert config.providers["weather"]["enabled"] is False
@@ -75,7 +76,7 @@ def test_config_example_is_valid_and_matches_rock3c_defaults() -> None:
     assert config.display.hardware.power_line == 3
     assert config.display.hardware.busy_line == 10
     assert config.display.hardware.dc_line == 17
-    assert len(config.schedule) == 3
+    assert len(config.schedule) == 6
 
 
 def test_simple_environment_overrides(monkeypatch: pytest.MonkeyPatch) -> None:

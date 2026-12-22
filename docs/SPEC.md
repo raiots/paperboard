@@ -1,281 +1,464 @@
 # PaperBoard 产品与技术规格
 
-> 状态：Phase 0 基线规格。本文描述目标系统全貌；标注“目标”的能力不代表当前代码已经实现。实现进度以 roadmap 与代码为准。
+> 状态：Phase 1 项目初始化基线。本文描述目标系统全貌；标注“目标”的能力不代表当前代码已经实现。实现进度以 roadmap、代码与测试为准。
 
-## 1. 概述
+## 1. 项目概述
 
-PaperBoard 是一个运行在单板计算机上的**通用、可编程实体显示终端**。它把 6 色电子墨水屏抽象成一条可扩展的内容管线：外部数据由 `Provider` 获取，版面由 `Scene` 渲染，调度器决定何时显示哪个场景，最终由 `DisplayDriver` 输出到虚拟窗口/图片或真实电子墨水屏。
+PaperBoard 是一个运行在单板计算机上的个人信息显示系统（Personal Ambient Display），通过彩色电子墨水屏，以低干扰、低功耗的方式展示用户关心的信息。
 
-天气、Vikunja 任务、Beszel 监控只是第一批应用。任何新信息源、新版面或新显示设备都应通过插件式边界接入，而不是修改核心调度与驱动代码。
+更进一步，PaperBoard 的核心设计原则是成为一个**通用的、可编程的实体显示终端**：天气、待办、Beszel 等只是第一批应用。内容投放接口、场景调度和渲染机制必须足够干净，未来任何新玩法都应能由独立 Agent 新增一个 `Provider` 或 `Scene` 实现，而不需要反复修改核心系统。
 
-设计目标：
+主要使用场景：
 
-1. **稳定优先**：电子墨水屏寿命与刷新时序比功能数量更重要。
-2. **核心解耦**：Input / Control / Core / Output 四层边界清晰。
-3. **本地优先**：无公网 CDN、无强制云端账号，离线也能打开 Dashboard。
-4. **低运维**：单文件 YAML 配置、直接 `uv` 运行、可先虚拟调试再上屏。
-5. **可扩展**：Provider、Scene、DisplayDriver 均有窄接口和注册机制。
+- 查看天气、日期及日程。
+- 查看个人待办事项。
+- 查看 Homelab 和服务器运行状态。
+- 接收 AI Agent 推送的消息及任务进度。
+- 展示照片、插画、每日摘录等内容。
+- 根据时间和条件自动切换显示内容。
 
-## 2. 已验证硬件
+系统应能独立运行、自动更新，并允许其他设备、应用程序和 AI Agent 通过 API 主动控制显示内容。设计目标依次是：稳定与屏幕寿命优先、核心解耦、本地优先、低运维、可扩展。
 
-目标机与接线以 `docs/HARDWARE_ROCK3C.md` 为唯一权威来源。当前实测摘要：
+## 2. 硬件环境
 
-- 主机：ROCK 3C，`Linux 6.1.84-18-rk2410-nocsf aarch64`，Debian 12 bookworm。
+| 项目 | 配置 |
+| --- | --- |
+| SBC | Radxa ROCK 3C |
+| CPU Architecture | ARM64 |
+| OS | Linux / Radxa OS（实机为 Debian 12 bookworm） |
+| Display | Waveshare 3.6inch e-Paper HAT+ (E) |
+| Resolution | 600 × 400 |
+| Color | E Ink Spectra 6，六色 |
+| Interface | SPI3-M1 CS0 |
+| Refresh Time | 约 15 秒 |
+| Minimum Refresh Interval | 180 秒，厂商建议 |
+| Default Refresh Interval | 15 分钟（900 秒），可配置 |
+
+已实机验证的关键事实：
+
+- 主机：`rock-3c`，内核 `Linux 6.1.84-18-rk2410-nocsf aarch64`。
 - 用户：`radxa`，已属于 `gpio`、`spidev`、`docker` 组。
-- 屏幕：Waveshare 3.6inch e-Paper HAT+ (E)，600×400，E Ink Spectra 6，6 色。
-- SPI：`/dev/spidev3.0`，设备树 overlay `rk3568-spi3-m1-cs0-spidev.dtbo`。
-- 单次全刷约 15 秒；制造商建议最小刷新间隔 180 秒。
-- 默认普通刷新间隔 900 秒（15 分钟），可配置但不得低于硬件安全下限。
+- 设备树 overlay：`rk3568-spi3-m1-cs0-spidev.dtbo`。
+- SPI 节点：`/dev/spidev3.0`。
+- `RST` / `PWR` / `BUSY` / `DC` 精确映射见 `docs/HARDWARE_ROCK3C.md`。
+
+参考资料：
+
+- [Waveshare 官方 Wiki](https://www.waveshare.com/wiki/3.6inch_e-Paper_HAT%2B_%28E%29_Manual)
+- [Waveshare 官方 Python 驱动](https://github.com/waveshareteam/e-Paper/tree/master/E-paper_Separate_Program/3.6inch_e-Paper_E/RaspberryPi_JetsonNano/python)
+- [ROCK 3C GPIO Pinout](https://docs.radxa.com/rock3/rock3c/hardware-design/hardware-interface)
 
 ## 3. 技术栈
 
-### 后端
+| 部分 | 技术选型 |
+| --- | --- |
+| Language | Python 3.12+ |
+| Package Manager | uv |
+| Backend | FastAPI |
+| HTTP Client | httpx |
+| Scheduler | APScheduler |
+| Data Validation | Pydantic / pydantic-settings |
+| Database | SQLite（后续 Phase 使用） |
+| Configuration | YAML + Environment Variables |
+| Image Rendering | Pillow |
+| Hardware | spidev + libgpiod / Python gpiod v2 |
+| Frontend | Vanilla HTML / CSS / JavaScript |
+| Deployment | 当前 ROCK 3C 直接 `uv`；Phase 7 Docker Compose |
+| Testing | pytest |
+| Lint & Format | Ruff |
+| Type Checking | ty（首选）或 mypy |
 
-- Python 3.12+
-- `uv` 管理 Python 环境与锁文件
-- FastAPI + uvicorn 提供 REST API 与静态前端
-- Pydantic v2 / pydantic-settings 做配置与模型校验
-- PyYAML 读取 YAML 配置
-- httpx 作为异步 HTTP 客户端
-- APScheduler 作为调度器基础
-- Pillow 作为渲染与图像处理基础
-- SQLite 作为后续持久化存储（当前 Phase 不提前实现）
-- Linux 硬件 extra：`spidev`、`gpiod`，只在真实硬件驱动中使用
+采用轻量化、模块化的单体架构，避免过早引入 Redis、消息队列、微服务集群等基础设施。硬件依赖通过 optional extra 隔离，macOS 与普通 Linux 开发机无需安装 SPI/GPIO 包即可开发。
 
-### 前端
+前端使用 Framework-free Vanilla HTML5 + CSS3 + Vanilla JavaScript + Native ES Modules + Native Fetch API；不使用 React/Vue/Vite/Tailwind/Bootstrap/Node 构建步骤/CDN 运行时依赖。
 
-- 无框架 Vanilla HTML5 + CSS3 + Vanilla JavaScript
-- Native ES Modules + Native Fetch API
-- 不引入 React/Vue/Vite/Tailwind/Bootstrap/Node 构建步骤/CDN 运行时依赖
-- 由 FastAPI 直接静态托管，局域网离线可用
-
-### 开发工具
-
-- pytest / pytest-asyncio
-- ruff（lint + format）
-- ty（首选类型检查；若平台不可用再明确降级 mypy）
-
-## 4. 总体架构
+## 4. 系统架构
 
 ```mermaid
-flowchart LR
-    subgraph Input[Input 输入层]
-        API[REST API / Push Content]
-        CFG[YAML + Env Config]
-        EXT[External Services<br/>Weather / Vikunja / Beszel]
+flowchart TD
+    subgraph Input["Input Layer"]
+        A[Weather]
+        B[Vikunja]
+        C[Beszel]
+        D[Custom Content]
     end
 
-    subgraph Control[Control 控制层]
-        SCH[Scheduler<br/>Automatic / Manual / Temporary]
-        PIPE[Serialized Display Pipeline<br/>throttle + dedupe + lock]
+    subgraph Control["Control Layer"]
+        E[Web Dashboard]
+        F[External API]
+        G[AI Agents]
     end
 
-    subgraph Core[Core 核心层]
-        REG[Provider / Scene Registries]
-        PROV[DataProvider Protocol]
-        SCENE[Scene Protocol<br/>Pillow Renderer]
-        CACHE[Snapshot / Error Cache]
+    subgraph Core["PaperBoard Core"]
+        H[Data Providers]
+        I[FastAPI]
+        J[Scheduler]
+        K[Scene Manager]
+        L[(SQLite)]
     end
 
-    subgraph Output[Output 输出层]
-        VIRT[Virtual Display Driver]
-        WAV[Waveshare Spectra 6 Driver]
-        WEB[Vanilla Web Dashboard]
+    subgraph Output["Output Layer"]
+        M[Scene Renderer]
+        N[Image Processing]
+        O[Display Driver]
+        P[Virtual Display]
+        Q[Physical Display]
     end
 
-    CFG --> SCH
-    API --> SCH
-    EXT --> PROV
-    PROV --> REG
-    REG --> SCENE
-    SCENE --> PIPE
-    CACHE --> SCENE
-    SCH --> PIPE
-    PIPE --> VIRT
-    PIPE --> WAV
-    API --> WEB
+    A & B & C & D --> H
+    E & F & G --> I
+    H & I --> J
+    J --> K
+    K <--> L
+    K --> M --> N --> O
+    O --> P & Q
 ```
 
-### 分层职责
+各层之间通过明确的数据结构和接口通信，保持低耦合。Input 表达数据来源，Control 表达显示意图和调度决策，Core 提供协议、注册表、状态与缓存，Output 完成渲染后输出。
 
-- **Input**：配置、外部数据、用户/API 推送意图。
-- **Control**：调度、抢占、刷新节流、串行化显示管线。
-- **Core**：Provider/Scene 协议、注册表、数据规范化、渲染与缓存。
-- **Output**：虚拟/真实显示驱动、Web Dashboard。
+### 4.1 Providers — 数据采集
 
-## 5. Provider 规格
+Provider 负责从外部服务获取数据，并转换为统一的内部数据模型。每个 Provider 应能独立配置、启用、禁用及测试；不得渲染图像或访问硬件。
 
-Provider 是数据源适配器，不负责排版和硬件输出。
+### 4.2 Scheduler — 调度器
 
-### P0：第一波必须支撑的应用方向
+Scheduler 负责管理：
 
-| Provider | 目的 | 关键要求 |
-| --- | --- | --- |
-| Weather | 天气与短时预报 | 可配置位置/单位；失败时保留最近快照 |
-| Vikunja Tasks | 待办任务 | Token 只进 `.env`/环境变量；超时与分页边界清晰 |
-| Beszel Monitoring | 设备/服务监控 | 支持多节点摘要；异常状态可被 Scene 使用 |
+- 数据采集周期。
+- 场景切换。
+- 定时任务。
+- 临时消息插播。
+- 显示优先级。
+- 屏幕刷新频率限制。
 
-### P1：增强信息源
+数据采集频率和屏幕刷新频率必须独立配置。所有显示请求经过统一调度器处理，避免多个任务同时操作硬件。
 
-- 日历/日程（iCal 或 CalDAV）
-- RSS/Atom 摘要
-- 自定义 Webhook/JSON 数据
-- 本地系统状态（CPU、温度、磁盘、网络）
+### 4.3 Scenes — 显示场景
 
-### P2：扩展信息源
+Scene 定义当前屏幕应展示哪些内容。每个 Scene 独立实现，允许后续方便添加新的显示页面；Scene 只依赖注入数据和配置，不直接发起无边界网络请求。
 
-- Home Assistant / MQTT 状态
-- 股票、汇率、体育赛事等低频信息
-- 用户自定义脚本输出（必须沙箱化并限制超时）
-- 图片/相册/二维码等内容源
+### 4.4 Renderer — 渲染器
 
-Provider 通用要求：
+Renderer 将场景及数据渲染成标准 RGB 图像，统一处理：
 
-1. 有唯一、稳定的 `name`。
-2. 网络请求必须有超时、重试边界与错误状态。
-3. 输出结构要版本化或至少字段命名稳定。
-4. 不直接渲染 Pillow 图像，不访问 SPI/GPIO。
-5. 单元测试使用 fake transport/fixture，不打真实外网。
+- 字体及中英文排版。
+- 图标和图片。
+- 布局。
+- 图像缩放与裁剪。
+- 六色量化。
+- Dithering 混色。
 
-## 6. Scene 规格
+第一版优先使用 Pillow，后续根据需求扩展 HTML Renderer。
 
-Scene 把一个或多个 Provider 的数据渲染为一帧 600×400 图像。
+### 4.5 Drivers — 设备驱动
 
-候选 Scene：
+驱动提供统一显示设备抽象层：
 
-- `dashboard`：多卡片总览（时间、天气、任务、监控）。
-- `weather`：天气详情与短时趋势。
-- `tasks`：Vikunja 优先级任务列表。
-- `monitor`：Beszel 节点健康矩阵。
-- `message`：临时文本/二维码/通知。
-- `image`：预抖动或调色板映射后的图片。
+```python
+class DisplayDriver(Protocol):
+    def initialize(self) -> None: ...
+    def display(self, image: Image.Image) -> None: ...
+    def sleep(self) -> None: ...
+    def close(self) -> None: ...
+```
 
-Scene 通用要求：
+目标至少实现两个驱动：
 
-1. 输入为注入的数据、配置与目标尺寸，输出 Pillow Image。
-2. 渲染逻辑可在普通开发机测试，无需硬件。
-3. 颜色必须受 Spectra 6 调色板约束；后续驱动负责最终量化。
-4. 文字缺失、长文本溢出、Provider 失败都必须有明确降级显示。
-5. 禁止在 Scene 中直接访问硬件或执行无边界外部请求。
+- `VirtualDisplay`：将画面保存为 PNG，用于本地开发和预览。
+- `WaveshareDisplay`：控制真实墨水屏。
 
-## 7. 调度模式与抢占语义
+业务逻辑不得直接依赖具体硬件；`spidev` 与 `gpiod` 只允许出现在 `src/paperboard/drivers/`。
 
-### 模式
+## 5. 功能需求
 
-1. **Automatic**：按 YAML 时间表循环显示 Scene。
-2. **Manual**：用户/API 固定某个 Scene，直到显式恢复自动模式。
-3. **Temporary**：高优先级临时内容（通知、告警、二维码）抢占当前画面，到期后恢复之前状态。
+### 5.1 数据源
 
-### 规则
+| Provider | 功能 | 默认采集周期 | 优先级 |
+| --- | --- | ---: | --- |
+| Clock | 日期、星期、时间 | 本地获取 | P0 |
+| Weather | 天气、温度、降雨等 | 30 min | P0 |
+| Vikunja | 待办、截止日期、优先级 | 5 min | P0 |
+| Beszel | CPU、RAM、磁盘、在线状态 | 1 min | P0 |
+| Custom | 自定义文字、图片 | 主动推送 | P0 |
+| Readwise | 每日摘录 | 24 h | P1 |
+| Agent | AI Agent 任务状态 | 主动推送 | P1 |
+| Calendar | 日历、会议安排 | 15 min | P2 |
 
-- 数值越大优先级越高；同优先级按最近提交时间排序。
-- Temporary content 必须有 TTL/过期时间；过期后恢复 Manual 或 Automatic。
-- 跨午夜时间段（如 `22:00-06:00`）必须按次日语义处理。
-- 所有物理刷新仍受最小刷新间隔与帧去重约束，抢占不等于绕过硬件安全限制。
+优先使用外部服务官方 API，避免直接访问其数据库。
 
-### YAML 示例
+参考：
+
+- [Vikunja API](https://vikunja.io/docs/api-documentation/)
+- [Beszel API](https://beszel.dev/guide/rest-api)
+- [Open-Meteo](https://open-meteo.com/)
+
+Provider 通用要求：唯一稳定的 `name`；网络请求必须有超时和重试边界；失败时保留最近成功快照；输出字段命名稳定；单元测试使用 fake transport/fixture，不打真实外网。
+
+### 5.2 显示场景
+
+初期支持以下场景：
+
+| Scene | 描述 |
+| --- | --- |
+| `overview` | 日期、天气、主要待办的综合信息页 |
+| `tasks` | Vikunja 待办事项 |
+| `infrastructure` | Beszel 设备监控 |
+| `photo` | 照片及插画 |
+| `message` | 临时文本消息 |
+| `custom` | 外部上传的自定义画面 |
+
+后续可以支持：每日摘录、AI Agent 工作进度、今日工作总结、随天气和时间变化的虚拟伙伴、随机艺术作品、纪念日及倒计时。
+
+Scene 通用要求：输入缺失时产生明确降级画面；长文本不得溢出 600×400；颜色受 Spectra 6 调色板约束；可在无硬件环境用 virtual driver 预览和测试。
+
+### 5.3 场景调度
+
+支持三种显示模式：
+
+- **Automatic**：根据预设时间表自动切换。
+- **Manual**：用户指定显示某个场景。
+- **Temporary**：临时插播指定内容，到期自动恢复。
+
+配置示例：
 
 ```yaml
-display:
-  mode: waveshare
-  width: 600
-  height: 400
-  min_refresh_interval_seconds: 180
-  default_refresh_interval_seconds: 900
-
 schedule:
-  - name: morning-dashboard
-    scene: dashboard
-    start: "07:00"
-    end: "09:30"
-    priority: 10
-  - name: work-tasks
+  - start: "07:00"
+    end: "10:00"
+    scene: overview
+
+  - start: "10:00"
+    end: "12:00"
     scene: tasks
-    start: "09:30"
-    end: "18:30"
-    priority: 20
-  - name: night-monitor
-    scene: monitor
-    start: "22:00"
-    end: "06:30"
-    priority: 5
+
+  - start: "12:00"
+    end: "14:00"
+    scene: photo
+
+  - start: "14:00"
+    end: "18:00"
+    scene: infrastructure
+
+  - start: "18:00"
+    end: "23:00"
+    scene: overview
+
+  - start: "23:00"
+    end: "07:00"
+    scene: photo
 ```
 
-## 8. REST API 契约
+调度语义：
 
-当前 Phase 0 已实现 `/health`、`/api/v1/status`、`/api/v1/config` 与静态 Dashboard。以下为目标契约，后续 Phase 必须保持语义稳定并补齐版本化错误模型。
+- 支持优先级、指定持续时间及自动恢复。
+- 数值越大优先级越高；同优先级按最近提交时间排序。
+- Temporary content 必须有 TTL/过期时间；过期后恢复 Manual 或 Automatic。
+- 跨午夜时间段（如 `23:00-07:00`）按次日语义处理；`start == end` 是配置错误。
+- 抢占不绕过最小刷新间隔、串行锁和帧去重。
 
-### 系统
+### 5.4 REST API
 
-| Method | Path | 说明 |
+系统需要作为独立 Display Service，被其他应用程序和 AI Agent 调用。当前 Phase 1 已实现 `/health`、`/api/v1/status`、`/api/v1/config` 与静态 Dashboard；其余为目标契约。
+
+| Method | Endpoint | Description |
 | --- | --- | --- |
-| GET | `/health` | 进程健康与版本 |
-| GET | `/api/v1/status` | 显示模式、分辨率、刷新间隔、活动 Scene、uptime |
-| GET | `/api/v1/config` | 脱敏后的有效配置 |
+| GET | `/api/v1/status` | 系统运行状态 |
+| GET | `/api/v1/preview` | 当前显示画面 |
+| GET | `/api/v1/scenes` | 可用场景 |
+| GET | `/api/v1/providers` | 数据源状态 |
+| GET | `/api/v1/config` | 获取非敏感配置 |
+| PUT | `/api/v1/config` | 更新配置 |
+| POST | `/api/v1/display` | 显示指定内容 |
+| POST | `/api/v1/upload` | 上传图片 |
+| POST | `/api/v1/scene` | 切换场景 |
+| POST | `/api/v1/resume` | 恢复自动调度 |
+| POST | `/api/v1/refresh` | 请求刷新 |
+| GET | `/health` | 健康检查 |
 
-### 目标：内容与场景控制
+预期调用方式：
 
-| Method | Path | 说明 |
-| --- | --- | --- |
-| GET | `/api/v1/scenes` | 列出已注册 Scene 与状态 |
-| POST | `/api/v1/display/scene` | Manual 切换到指定 Scene |
-| POST | `/api/v1/display/content` | 推送 Temporary content（TTL、priority、payload） |
-| POST | `/api/v1/display/refresh` | 请求刷新；受节流与去重约束 |
-| POST | `/api/v1/display/mode` | 在 Automatic / Manual 间恢复或切换 |
-| GET | `/api/v1/providers` | Provider 健康、最近更新时间、错误摘要 |
+```json
+{
+  "type": "message",
+  "title": "Experiment Completed",
+  "message": "CoROM validation finished.",
+  "priority": 80,
+  "duration": 1800
+}
+```
 
-统一原则：
+API 应返回请求是否被接受、是否正在等待刷新，以及预计显示时间。写操作返回 `202 Accepted` 只表示进入显示队列，不代表物理屏幕已经刷新。硬件错误使用结构化错误码，不向调用方泄漏低层 SPI/GPIO 细节。
 
-- 写操作返回 `202 Accepted` 表示“已接受进入显示队列”，不代表物理屏幕已经刷新。
-- 硬件错误使用结构化错误码，不暴露 SPI/GPIO 低层实现细节给前端。
-- 配置接口必须脱敏；密钥永不出现在响应中。
+## 6. Web 管理界面
 
-## 9. Web Dashboard
+Web Dashboard 用于管理设备，与墨水屏渲染体系相互独立。
 
-目标页面：
+### 6.1 页面功能
 
-1. **Overview**：屏幕预览、当前 Scene、下次刷新、驱动状态。
-2. **Scenes**：场景列表、手动切换、临时内容入口。
-3. **Providers**：数据源的最近成功/失败状态。
-4. **Schedule**：时间表只读视图与模式状态。
-5. **Settings**：脱敏配置、安全刷新参数、设备信息。
+**Dashboard**
 
-前端标准：
+- 当前墨水屏画面预览。
+- 当前显示场景。
+- 上次刷新时间。
+- 下次刷新时间。
+- 各数据源连接状态。
+- 快速切换场景。
 
-- 语义化 HTML5，所有交互在 ES module 中绑定。
-- CSS Custom Properties 管理色彩、间距、圆角、字体。
-- `prefers-color-scheme` 同时支持 light/dark；对比度满足可读性。
-- 桌面/移动响应式；600×400 预览保持 3:2。
-- 任何外部或用户数据不用 `innerHTML` 拼接。
-- 不依赖外网字体、图标、脚本或样式。
+**Content**
 
-## 10. 可靠性、安全与寿命保护
+- 上传图片。
+- 图片裁剪。
+- 六色混色效果预览。
+- 自定义文本。
+- 设置显示时长。
+- 内容历史记录。
 
-- `waveshare` 模式最小刷新间隔硬限制为 180 秒。
-- 默认普通刷新间隔 900 秒，避免频繁全刷。
-- 显示管线串行化，使用帧哈希去重相同内容。
-- 每次刷新等待 BUSY 并设置超时；完成后进入 sleep。
-- Provider 失败时使用最近成功快照，并在状态中暴露错误。
-- 网络、渲染、硬件错误彼此隔离，不能导致 FastAPI 进程退出。
-- API 暂以局域网信任边界为前提；公网暴露前必须补认证与 TLS 反向代理。
-- `.env`、`config.yaml`、SQLite 数据、生成图片与缓存不进入 Git。
+**Scenes**
 
-## 11. 开发与部署工作流
+- 预览各个场景。
+- 启用或禁用场景。
+- 配置自动轮播及时间表。
 
-### 本地 macOS / Linux 开发
+**Settings**
+
+- 配置数据源。
+- 配置刷新间隔。
+- 配置时区、地理位置。
+- 配置显示方向。
+- 查看硬件状态及日志。
+
+### 6.2 前端技术规范
+
+采用 Framework-free Frontend：
+
+- HTML5、CSS3、Vanilla JavaScript、Native ES Modules、Native Fetch API。
+- 不使用 React、Vue、Angular、Svelte、Tailwind、Bootstrap、Webpack、Vite、Node.js 构建流程或 CDN 运行时依赖。
+- 所有静态资源由 FastAPI 直接提供，支持离线访问。
+- API 请求统一封装在 `api.js`。
+- 组件负责自身 DOM 渲染和事件管理。
+- 避免全局变量及全局函数污染。
+- 避免 HTML 内联事件处理。
+- 用户输入及外部数据不得直接通过 `innerHTML` 注入。
+- 简单组件使用普通函数；复杂可复用组件可以使用 Web Components。
+
+目标目录可以随规模演进为：
+
+```text
+web/
+├── index.html
+├── assets/
+├── styles/
+│   ├── tokens.css
+│   ├── base.css
+│   ├── layout.css
+│   ├── components.css
+│   └── pages/
+└── scripts/
+    ├── main.js
+    ├── api.js
+    ├── state.js
+    ├── router.js
+    ├── components/
+    ├── pages/
+    └── utils/
+```
+
+当前 Phase 1 只实现真实需要的 `tokens.css`、`base.css`、`api.js` 与 `main.js`，不创建空占位目录。
+
+### 6.3 CSS 与视觉设计原则
+
+- 使用 CSS Custom Properties 管理颜色、字体、间距、圆角和阴影。
+- 使用 Flexbox 和 Grid 布局。
+- 使用语义化 class 命名。
+- 避免大量内联样式及 `!important`。
+- 支持桌面和移动端，支持浅色及深色主题。
+
+Web 管理界面追求简洁、克制、现代，留白充分、信息层级清晰、交互反馈细腻，避免过度渐变/阴影和千篇一律的后台模板风。墨水屏界面追求纸质日历、杂志、桌面摆件的设计感，内容精简、远距离可读，并适当加入插画和情绪价值元素。
+
+## 7. 项目目录结构
+
+目标结构：
+
+```text
+paperboard/
+├── AGENTS.md
+├── README.md
+├── pyproject.toml
+├── uv.lock
+├── Dockerfile
+├── compose.yaml
+├── config.example.yaml
+├── .env.example
+├── .gitignore
+├── assets/
+├── src/paperboard/
+│   ├── main.py
+│   ├── config.py
+│   ├── api/
+│   ├── core/
+│   ├── models/
+│   ├── providers/
+│   ├── scheduler/
+│   ├── scenes/
+│   ├── renderer/
+│   ├── drivers/
+│   └── storage/
+├── web/
+├── tests/
+│   ├── unit/
+│   ├── integration/
+│   └── fixtures/
+├── scripts/
+└── docs/
+```
+
+目录结构可根据开发过程合理调整。**不要为尚未实现的功能构建大量空目录及抽象层**；当前仓库只保留已有真实职责的文件。
+
+## 8. 工程规范
+
+完整强制约束见 `AGENTS.md`。核心摘录：
+
+- 每个源代码文件尽量不超过 200 行；函数尽量控制在 40 行以内。
+- 每个文件具有明确、单一的职责；文件过长时优先按职责拆分，不做无意义拆分。
+- 所有公共 Python 函数具有类型标注。
+- 使用英文变量名、函数名、注释及提交信息；项目文档使用中文。
+- 遵循 KISS、DRY、YAGNI，避免过度设计和过早抽象。
+- 优先使用成熟第三方库及 Python 标准库，不引入无明确用途的依赖。
+- 提交 `uv.lock`，用 `pyproject.toml` 统一管理依赖和工具配置。
+- 避免在模块导入阶段初始化硬件，避免阻塞 FastAPI async event loop。
+- 所有硬件写入操作必须串行执行。
+- 未经明确授权，不执行远程推送、强制推送及破坏性 Git 操作。
+
+## 9. 可靠性要求
+
+设备预计长期无人值守运行：
+
+- 外部 API 设置合理超时及重试。
+- 单个 Provider 故障不得影响整个系统。
+- 外部服务不可用时使用缓存数据，并注明更新时间。
+- 相同画面避免重复刷新。
+- 屏幕刷新失败后支持恢复。
+- 硬件 BUSY 信号等待必须具备超时机制。
+- 屏幕刷新完成后进入休眠。
+- 重启后恢复配置和调度状态。
+- 控制日志、缓存及上传文件的存储占用。
+- 持久化必要状态，避免重启后立即重复刷新。
+- 敏感信息通过环境变量或专用密钥文件管理，不提交到 Git。
+
+API 暂以局域网信任边界为前提；公网暴露前必须补认证与 TLS 反向代理。
+
+## 10. 部署要求
+
+### Local Development
 
 ```bash
 uv sync
-uv run pytest -v
-uv run ruff check .
-uv run ruff format --check .
-uv run ty check
 uv run paperboard
 ```
 
-默认使用 `virtual` 显示模式，不要求 SPI/GPIO 或真实屏幕。
+默认支持虚拟显示模式，无需连接真实墨水屏。
 
-### ROCK 3C 直起 `uv` 工作流（Phase 0–6）
+### 当前 ROCK 3C 直接 `uv` 工作流（过渡期）
 
 ```bash
 ./scripts/sync-rock3c.sh --sync-only
@@ -286,35 +469,43 @@ uv run paperboard
 
 代码用 `rsync` 同步到 `radxa@100.101.21.24:~/paperboard`；远端直接用 `/home/radxa/.local/bin/uv` 创建环境并运行。`.env` 与 `config.yaml` 是机器本地文件，不随仓库覆盖。
 
-### Phase 7 Docker 工作流（目标）
+### Production（Phase 7 目标）
 
-- 多阶段镜像构建，运行时只包含必要 Python 依赖。
-- 硬件设备通过显式 `device`/`cgroup` 映射注入。
-- 配置与 SQLite 数据挂载为 volume。
-- Docker 是部署增强，不应成为本地开发前提。
+```bash
+docker compose up -d
+```
 
-## 12. Roadmap
+Docker Compose 部署要求：支持 ARM64；支持持久化数据及配置；支持自动重启；按需映射 SPI 和 GPIO 设备；避免 `privileged: true`；提供健康检查；支持通过环境变量切换虚拟及真实设备。
 
-| Phase | 目标 | 出口标准 |
+## 11. 开发路线
+
+| Phase | 内容 | 验收标准 |
 | --- | --- | --- |
-| 0 | 文档、项目初始化、FastAPI 基线、护栏测试 | 本规格中的五个基础 commit 全部落地，检查全绿 |
-| 1 | 渲染核心与 virtual driver | 可生成确定性的 600×400 frame，帧哈希去重有测试 |
-| 2 | Scene/Provider 注册表与调度核心 | Automatic/Manual/Temporary、优先级、TTL、跨午夜均有单测 |
-| 3 | P0 Providers 与基础 Scenes | Weather/Vikunja/Beszel 使用 fake network 测试，可虚拟预览 |
-| 4 | 内容推送 API 与临时消息 | POST content 可抢占、过期恢复、错误模型稳定 |
-| 5 | Dashboard 完整交互 | 移动端/桌面可用，真实浏览器验收无横向溢出 |
-| 6 | 持久化、缓存与故障恢复 | SQLite 快照、Provider cache、重启恢复语义有测试 |
-| 7 | Docker 化 ROCK 3C 部署 | 镜像可构建，硬件映射与 volume 文档可复现 |
-| 8 | 硬化与插件生态 | 认证/反代建议、插件示例、性能与寿命审计完成 |
+| 0 | 硬件验证 | ROCK 3C 成功显示一张六色图片 |
+| 1 | 项目初始化 | uv、FastAPI、配置、测试环境可运行 |
+| 2 | 显示核心 | 虚拟驱动、图片处理、PNG 预览 |
+| 3 | 数据接入 | 天气、Vikunja、Beszel 正常获取 |
+| 4 | 场景系统 | 多场景渲染、调度、临时插播 |
+| 5 | REST API | 外部程序能够控制显示内容 |
+| 6 | Web Dashboard | 浏览器可配置、上传、预览 |
+| 7 | Docker 部署 | ROCK 3C 上独立稳定运行 |
+| 8 | 个性化 | 插画、虚拟伙伴、Agent 集成 |
 
-## 13. MVP Definition of Done
+硬件验证和虚拟环境开发可以独立推进。当前交付覆盖 Phase 1 的项目初始化基线，并为 Phase 0 实机验证固定了准确的硬件文档和同步工作流。
 
-MVP 至少满足：
+## 12. MVP Definition of Done
 
-1. ROCK 3C 上真实 Spectra 6 屏幕能稳定显示一个 dashboard Scene。
-2. 默认 15 分钟自动刷新，手动/临时内容受统一节流与串行锁约束。
-3. Weather、Vikunja、Beszel 至少各有一个可用 Provider 和基础可视化。
-4. Web Dashboard 能查看状态、预览当前帧、手动切换 Scene、推送临时消息。
-5. 无硬件开发机上的测试、lint、format、type check 全部通过。
-6. 断电/进程重启后配置不丢失，Provider 错误不会导致系统卡死。
-7. 所有文档、硬件引脚、运行命令与实际行为一致。
+第一版交付时应当满足：
+
+- [ ] 能够通过 Docker Compose 一键启动。
+- [ ] 能够在无硬件环境下完整开发和预览。
+- [ ] 能够驱动真实的 Waveshare E6 墨水屏。
+- [ ] 能够自动获取天气、待办、服务器状态。
+- [ ] 能够通过 Web 页面查看当前显示内容。
+- [ ] 能够通过 Web 页面上传和投放图片。
+- [ ] 能够通过 REST API 控制显示内容。
+- [ ] 能够按照时间自动切换场景。
+- [ ] 能够处理临时消息并自动恢复。
+- [ ] 网络异常时仍可正常运行。
+- [ ] 项目具备基础测试及部署文档。
+- [ ] Git 历史具有清晰的原子提交。

@@ -4,7 +4,7 @@
 
 PaperBoard 是一个运行在 ROCK 3C 与 6 色电子墨水屏上的**通用可编程实体显示终端**。天气、Vikunja 任务、Beszel 监控只是第一批应用；系统核心围绕内容接入、场景调度、渲染管线与显示驱动抽象设计，方便持续扩展新的信息源和版面。
 
-当前处于 Phase 0：项目骨架、FastAPI 基线、无框架 Web Dashboard、ROCK 3C 同步脚本与架构护栏测试。
+当前交付覆盖 Phase 1 的项目初始化基线：FastAPI、配置、无框架 Web Dashboard、ROCK 3C 同步脚本与架构护栏测试；Phase 0 实机六色图片验证仍待执行。
 
 ## 快速开始
 
@@ -52,15 +52,15 @@ uv run ty check
 
 ## 路线图
 
-- Phase 0：文档、项目初始化、基线 API、护栏测试
-- Phase 1：渲染核心与 virtual driver
-- Phase 2：Scene/Provider 注册表与调度核心
-- Phase 3：Weather / Vikunja / Beszel 首批应用
-- Phase 4：内容推送 API 与临时消息
-- Phase 5：完整 Dashboard 交互
-- Phase 6：持久化、缓存与故障恢复
-- Phase 7：Docker 化 ROCK 3C 部署
-- Phase 8：安全硬化与插件生态
+- Phase 0：硬件验证——ROCK 3C 成功显示一张六色图片
+- Phase 1：项目初始化——uv、FastAPI、配置、测试环境可运行
+- Phase 2：显示核心——虚拟驱动、图片处理、PNG 预览
+- Phase 3：数据接入——天气、Vikunja、Beszel 正常获取
+- Phase 4：场景系统——多场景渲染、调度、临时插播
+- Phase 5：REST API——外部程序能够控制显示内容
+- Phase 6：Web Dashboard——浏览器可配置、上传、预览
+- Phase 7：Docker 部署——ROCK 3C 上独立稳定运行
+- Phase 8：个性化——插画、虚拟伙伴、Agent 集成
 
 ## 文档索引
 

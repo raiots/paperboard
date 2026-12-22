@@ -70,7 +70,7 @@ class ScheduleEntry(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    name: str = Field(min_length=1)
+    name: str | None = Field(default=None, min_length=1)
     scene: str = Field(min_length=1)
     start: time
     end: time

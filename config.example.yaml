@@ -31,26 +31,31 @@ display:
 
 timezone: Asia/Shanghai
 
-# Future scheduler input. Phase 0 validates this shape but does not execute schedules yet.
+# Future scheduler input. Phase 1 validates this shape but does not execute schedules yet.
 schedule:
-  - name: day-dashboard
-    scene: dashboard
-    start: "07:00"
-    end: "18:30"
-    priority: 10
-  - name: evening-tasks
+  - start: "07:00"
+    end: "10:00"
+    scene: overview
+  - start: "10:00"
+    end: "12:00"
     scene: tasks
-    start: "18:30"
-    end: "22:30"
-    priority: 20
-  - name: night-monitor
-    scene: monitor
-    start: "22:30"
+  - start: "12:00"
+    end: "14:00"
+    scene: photo
+  - start: "14:00"
+    end: "18:00"
+    scene: infrastructure
+  - start: "18:00"
+    end: "23:00"
+    scene: overview
+  - start: "23:00"
     end: "07:00"
-    priority: 5
+    scene: photo
 
 # Provider settings must not contain secrets. Reference environment variable names instead.
 providers:
+  clock:
+    enabled: true
   weather:
     enabled: false
     location: ""
@@ -63,3 +68,5 @@ providers:
     enabled: false
     base_url: ""
     token_env: BESZEL_API_TOKEN
+  custom:
+    enabled: true
