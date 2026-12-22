@@ -73,3 +73,13 @@ def test_card_uses_all_six_inks_and_is_repeatable() -> None:
     assert _colors(card) == INKS
     assert card == render_welcome_frame()
     assert card != render_welcome_frame(mode="waveshare")
+
+
+def test_nearest_ink_is_exact_at_palette_cache_boundaries() -> None:
+    samples = [(125, 131, 190), (128, 1, 130), (130, 1, 128), (79, 179, 238)]
+    source = Image.new("RGB", (len(samples), 1))
+    source.putdata(samples)
+    frame = prepare_frame(source, source.size, dither=False)
+    for x, (r, g, b) in enumerate(samples):
+        distances = {ink: (r - ink[0]) ** 2 + (g - ink[1]) ** 2 + (b - ink[2]) ** 2 for ink in INKS}
+        assert frame.getpixel((x, 0)) == min(distances, key=distances.__getitem__)

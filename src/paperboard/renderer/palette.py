@@ -17,6 +17,15 @@ SPECTRA_6_COLORS = (
 _PALETTE_BYTES = bytes(channel for color in SPECTRA_6_COLORS for channel in color)
 
 
+def _nearest_index(red: int, green: int, blue: int) -> int:
+    # Pillow's palette cache groups nearby RGB values, which can cross ink boundaries.
+    # For each channel, changing the ink from 0 to 255 reduces the squared distance
+    # by 255 * (2 * channel - 255). Maximize that gain in SPECTRA_6_COLORS order.
+    r, g, b = 2 * red - 255, 2 * green - 255, 2 * blue - 255
+    gains = (0, r + g + b, r + g, r, b, g)
+    return gains.index(max(gains))
+
+
 def prepare_frame(
     image: Image.Image,
     size: tuple[int, int] = (600, 400),
@@ -38,10 +47,16 @@ def prepare_frame(
     else:
         raise ValueError(f"Unsupported fit: {fit}")
 
-    palette = Image.new("P", (1, 1))
-    palette.putpalette(_PALETTE_BYTES)
-    method = Image.Dither.FLOYDSTEINBERG if dither else Image.Dither.NONE
-    return canvas.quantize(palette=palette, dither=method).convert("RGB")
+    if dither:
+        palette = Image.new("P", (1, 1))
+        palette.putpalette(_PALETTE_BYTES)
+        indexed = canvas.quantize(palette=palette, dither=Image.Dither.FLOYDSTEINBERG)
+    else:
+        pixels = struct.iter_unpack("BBB", canvas.tobytes())
+        indices = bytes(_nearest_index(r, g, b) for r, g, b in pixels)
+        indexed = Image.frombytes("P", size, indices)
+        indexed.putpalette(_PALETTE_BYTES)
+    return indexed.convert("RGB")
 
 
 def compute_frame_hash(image: Image.Image) -> str:
