@@ -497,3 +497,29 @@ async def test_weather_timeout_and_invalid_payload_preserve_last_forecast() -> N
             assert failed.status.message == message and failed.stale
             assert failed.fetched_at == first.fetched_at and failed.data == first.data
     assert (await registry.refresh("weather", force=True)).status.ok
+
+
+async def test_registry_per_provider_timeout_and_timezone_sync() -> None:
+    class SlowProvider:
+        name = "slow"
+
+        async def fetch(self) -> dict[str, Any]:
+            await asyncio.Event().wait()
+            return {}
+
+        async def health(self) -> Any:
+            return None
+
+    registry = ProviderRegistry(refresh_timeout_seconds=0.05)
+    registry.register(ClockProvider("Asia/Hong_Kong"))
+    registry.register(SlowProvider(), interval_seconds=60)
+    results = await registry.refresh_all(force=True)
+    assert results["clock"].status.ok
+    assert results["clock"].data and results["clock"].data["timezone"] == "Asia/Hong_Kong"
+    assert not results["slow"].status.ok
+    assert results["slow"].status.message == "Request timed out"
+    assert results["slow"].stale
+
+    registry.set_timezone("UTC")
+    updated = await registry.refresh("clock")
+    assert updated.data and updated.data["timezone"] == "UTC"

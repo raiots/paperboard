@@ -85,8 +85,9 @@ class _Entry:
 class ProviderRegistry:
     """Serialize each provider's refreshes while allowing unrelated fetches to overlap."""
 
-    def __init__(self) -> None:
+    def __init__(self, refresh_timeout_seconds: float = 15.0) -> None:
         self._entries: dict[str, _Entry] = {}
+        self._refresh_timeout = refresh_timeout_seconds
 
     def register(self, provider: DataProvider, interval_seconds: int = 300) -> None:
         name = provider.name
@@ -109,7 +110,8 @@ class ProviderRegistry:
             if not force and entry.next_attempt is not None and monotonic() < entry.next_attempt:
                 return previous.model_copy(deep=True)
             try:
-                data = deepcopy(dict(await entry.provider.fetch()))
+                async with asyncio.timeout(self._refresh_timeout):
+                    data = deepcopy(dict(await entry.provider.fetch()))
                 status = _status(name)
                 entry.snapshot = CachedProviderSnapshot(
                     name=name, data=data, status=status, stale=False, fetched_at=status.updated_at
@@ -125,6 +127,13 @@ class ProviderRegistry:
         snapshots = await asyncio.gather(*(self.refresh(n, force=force) for n in self.names()))
         return {snapshot.name: snapshot for snapshot in snapshots}
 
+    def set_timezone(self, timezone: str) -> None:
+        for entry in self._entries.values():
+            setter = getattr(entry.provider, "set_timezone", None)
+            if callable(setter):
+                setter(timezone)
+                entry.next_attempt = None
+
     def get_data(self, name: str) -> dict[str, Any] | None:
         entry = self._entries.get(name)
         return deepcopy(entry.snapshot.data) if entry else None
@@ -132,9 +141,13 @@ class ProviderRegistry:
     def collect_data(self, names: Iterable[str] | None = None) -> dict[str, dict[str, Any]]:
         result = {}
         for name in self.names() if names is None else names:
-            data = self.get_data(name)
-            if data is not None:
-                if self._entries[name].snapshot.stale:
+            entry = self._entries.get(name)
+            if entry is None:
+                continue
+            snapshot = entry.snapshot
+            if snapshot.data is not None:
+                data = deepcopy(snapshot.data)
+                if snapshot.stale:
                     data["_stale"] = True
                 result[name] = data
         return result

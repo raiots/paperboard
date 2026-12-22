@@ -93,6 +93,10 @@ class WeatherProvider(TrackedProvider):
             "forecast_days": 1,
         }
 
+    def set_timezone(self, timezone: str) -> None:
+        self._zone = ZoneInfo(timezone)
+        self._params["timezone"] = timezone
+
     async def _fetch(self) -> dict[str, Any]:
         async with (
             asyncio.timeout(self._timeout),

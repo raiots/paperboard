@@ -17,10 +17,13 @@ class ClockProvider(TrackedProvider):
     ) -> None:
         super().__init__()
         self._zone = ZoneInfo(timezone)
-        self._now = now_fn or (lambda: datetime.now(self._zone))
+        self._custom_now = now_fn
+
+    def set_timezone(self, timezone: str) -> None:
+        self._zone = ZoneInfo(timezone)
 
     async def _fetch(self) -> dict[str, str]:
-        now = self._now()
+        now = self._custom_now() if self._custom_now is not None else datetime.now(self._zone)
         if now.tzinfo is None:
             now = now.replace(tzinfo=self._zone)
         now = now.astimezone(self._zone)

@@ -29,8 +29,7 @@ async def _refresh_providers(control: DisplayController) -> None:
     refresh = getattr(control.providers, "refresh_all", None)
     if inspect.iscoroutinefunction(refresh):
         try:
-            with anyio.fail_after(15):
-                await refresh()
+            await refresh()
         except Exception:
             logging.warning("Provider refresh failed; retaining cached snapshots")
 

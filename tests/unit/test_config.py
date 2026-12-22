@@ -149,7 +149,7 @@ def test_public_config_recursively_redacts_sensitive_values() -> None:
         providers={
             "vikunja": {
                 "enabled": True,
-                "base_url": "https://alice:topsecret@vikunja.local:8443/api/v1",
+                "base_url": "https://alice:topsecret@vikunja.local:8443/api/v1?token=leak#frag",
                 "api_token": "secret-token",
                 "apiKey": "camel-secret",
                 "authorization": "Bearer xyz",
@@ -172,3 +172,14 @@ def test_public_config_recursively_redacts_sensitive_values() -> None:
     assert provider["token_env"] == "VIKUNJA_API_TOKEN"
     assert provider["nested"]["password"] == "[redacted]"
     assert provider["nested"]["access_key"] == "[redacted]"
+
+
+def test_empty_process_env_overrides_dotenv_secret(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from paperboard.config_io import read_secret_env
+
+    (tmp_path / ".env").write_text("VIKUNJA_API_TOKEN=from-dotenv\n", encoding="utf-8")
+    assert read_secret_env("VIKUNJA_API_TOKEN") == "from-dotenv"
+    monkeypatch.setenv("VIKUNJA_API_TOKEN", "")
+    assert read_secret_env("VIKUNJA_API_TOKEN") is None

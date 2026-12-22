@@ -99,18 +99,18 @@ def _is_sensitive_key(key: str) -> bool:
 
 
 def _sanitize_url_credentials(value: str) -> str:
-    if "://" not in value or "@" not in value:
+    if "://" not in value:
         return value
     try:
         parts = urlsplit(value)
     except ValueError:
         return REDACTED_VALUE
-    if not parts.username and not parts.password:
+    if not parts.scheme or not parts.netloc:
         return value
     host = parts.hostname or ""
     if ":" in host:
         host = f"[{host}]"
-    netloc = f"redacted@{host}"
+    netloc = f"redacted@{host}" if (parts.username or parts.password) else host
     if parts.port is not None:
         netloc = f"{netloc}:{parts.port}"
-    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+    return urlunsplit((parts.scheme, netloc, parts.path, "", ""))

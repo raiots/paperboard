@@ -57,6 +57,8 @@ class PhotoScene:
         try:
             if path.is_file():
                 with Image.open(path) as original:
+                    if original.width * original.height > 24_000_000:
+                        raise ValueError("Image exceeds pixel limit")
                     fit = "contain" if request.get("fit") == "contain" else "cover"
                     image = prepare_frame(ImageOps.exif_transpose(original), (600, 400), fit)
                 if caption := request.get("caption"):

@@ -105,6 +105,10 @@ class DisplayController:
         with self.lock:
             self.pipeline.set_interval(config.display.min_refresh_interval_seconds)
             self.config.display = config.display
+            if config.timezone != self.config.timezone:
+                set_tz = getattr(self.providers, "set_timezone", None)
+                if callable(set_tz):
+                    set_tz(config.timezone)
             self.config.timezone = config.timezone
             self.config.schedule = config.schedule
             self.next_attempt = monotonic() + config.display.default_refresh_interval_seconds
