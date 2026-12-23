@@ -6,10 +6,11 @@ from typing import Any
 
 from anyio.to_thread import run_sync
 from fastapi import APIRouter, HTTPException, Request, Response
+from PIL import Image
 
 from paperboard.api import Display, Manual, SceneEnabled, Settings, read_form, save_upload
 from paperboard.core.pipeline import DisplayResult
-from paperboard.renderer.palette import prepare_frame
+from paperboard.renderer.palette import compute_frame_hash, prepare_frame, render_calibrated_preview
 from paperboard.scheduler import DisplayController, Selection
 
 
@@ -55,16 +56,28 @@ def _display(control: DisplayController, request: Display) -> dict[str, Any]:
         return _receipt(control, selected, control.refresh())
 
 
-def _scene_preview(control: DisplayController, scene_name: str) -> Response:
+def png_response(png: bytes, frame_hash: str) -> Response:
+    return Response(
+        content=png,
+        media_type="image/png",
+        headers={"Cache-Control": "no-store", "X-PaperBoard-Frame-Hash": frame_hash},
+    )
+
+
+def frame_response(frame: Image.Image, raw: bool, frame_hash: str | None = None) -> Response:
+    """Encode a canonical frame for diagnostics or for a measured-color preview."""
+    stream = BytesIO()
+    image = frame if raw else render_calibrated_preview(frame)
+    image.save(stream, format="PNG")
+    return png_response(stream.getvalue(), frame_hash or compute_frame_hash(frame))
+
+
+def _scene_preview(control: DisplayController, scene_name: str, raw: bool) -> Response:
     try:
         image = control.render_scene(Selection(scene_name, "automatic"), (600, 400))
     except KeyError as exc:
         raise HTTPException(404, "Unknown scene") from exc
-    stream = BytesIO()
-    prepare_frame(image).save(stream, format="PNG")
-    return Response(
-        stream.getvalue(), media_type="image/png", headers={"Cache-Control": "no-store"}
-    )
+    return frame_response(prepare_frame(image), raw)
 
 
 def control_routes(control: DisplayController) -> APIRouter:
@@ -77,8 +90,8 @@ def control_routes(control: DisplayController) -> APIRouter:
             return {"scenes": scheduler.registry.metadata(), **scheduler.current().metadata()}
 
     @router.get("/scenes/{scene_name}/preview")
-    async def scene_preview(scene_name: str) -> Response:
-        return await run_sync(_scene_preview, control, scene_name)
+    async def scene_preview(scene_name: str, raw: bool = False) -> Response:
+        return await run_sync(_scene_preview, control, scene_name, raw)
 
     @router.post("/scenes/{scene_name}/enabled")
     def set_enabled(scene_name: str, request: SceneEnabled) -> dict[str, Any]:

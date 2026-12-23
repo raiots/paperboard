@@ -12,7 +12,7 @@ from PIL import Image
 from paperboard.app import create_app
 from paperboard.config import AppConfig, DisplayConfig
 from paperboard.contracts import DisplayMode, ProviderStatus
-from paperboard.renderer.palette import compute_frame_hash
+from paperboard.renderer.palette import compute_frame_hash, render_calibrated_preview
 from paperboard.scenes import create_default_scene_registry
 
 API = "/api/v1"
@@ -115,7 +115,13 @@ def test_upload_and_reuse(tmp_path: Path) -> None:
         assert data["scene"] == "custom" and data["accepted"]
         assert data["filename"] == data["image_id"] + ".png"
         assert (tmp_path / "uploads" / data["filename"]).read_bytes() == buf.getvalue()
-        image = Image.open(BytesIO(client.get(API + "/preview").content))
+        raw = client.get(API + "/preview?raw=true")
+        preview = client.get(API + "/preview")
+        image = Image.open(BytesIO(raw.content))
+        assert raw.headers["x-paperboard-frame-hash"] == data["frame_hash"]
+        assert preview.headers["x-paperboard-frame-hash"] == compute_frame_hash(image)
+        with Image.open(BytesIO(preview.content)) as measured:
+            assert measured.copy() == render_calibrated_preview(image)
         assert image.getpixel((300, 200)) == (255, 0, 0)
         assert image.getpixel((0, 0)) == (255, 255, 255)
         assert client.post(API + "/upload", files={"file": ("invalid", b"bad")}).status_code == 422

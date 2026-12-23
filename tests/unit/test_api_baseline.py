@@ -12,7 +12,12 @@ from paperboard import __version__
 from paperboard.app import create_app
 from paperboard.config import AppConfig, DisplayConfig
 from paperboard.contracts import DisplayMode
-from paperboard.renderer.palette import SPECTRA_6_COLORS, compute_frame_hash
+from paperboard.renderer.palette import (
+    SPECTRA_6_COLORS,
+    SPECTRA_6_MEASURED_COLORS,
+    compute_frame_hash,
+    render_calibrated_preview,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -87,7 +92,12 @@ def test_startup_preview_matches_disk_status_and_spectra_inks(tmp_path: Path) ->
         assert status["refresh_count"] == 1
         assert status["last_refresh_at"]
         assert status["last_error"] is None
-        response = client.get("/api/v1/preview")
+        measured = client.get("/api/v1/preview")
+        assert measured.status_code == 200
+        assert measured.headers["cache-control"] == "no-store"
+        assert measured.headers["content-type"] == "image/png"
+        assert measured.headers["x-paperboard-frame-hash"] == status["last_frame_hash"]
+        response = client.get("/api/v1/preview?raw=true")
         assert response.status_code == 200
         assert response.headers["content-type"] == "image/png"
         assert response.headers["cache-control"] == "no-store"
@@ -101,6 +111,10 @@ def test_startup_preview_matches_disk_status_and_spectra_inks(tmp_path: Path) ->
             assert {color for _, color in colors} == set(SPECTRA_6_COLORS)
             assert compute_frame_hash(png) == status["last_frame_hash"]
             assert response.headers["x-paperboard-frame-hash"] == compute_frame_hash(png)
+            with Image.open(BytesIO(measured.content)) as preview:
+                colors = preview.getcolors(6)
+                assert colors and {color for _, color in colors} == set(SPECTRA_6_MEASURED_COLORS)
+                assert preview.copy() == render_calibrated_preview(png)
 
 
 def test_preview_without_lifespan_initializes_virtual_only(tmp_path: Path) -> None:

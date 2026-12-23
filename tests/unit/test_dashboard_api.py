@@ -10,7 +10,12 @@ from PIL import Image
 from paperboard.app import create_app
 from paperboard.config import AppConfig
 from paperboard.contracts import DisplayMode
-from paperboard.renderer.palette import SPECTRA_6_COLORS
+from paperboard.renderer.palette import (
+    SPECTRA_6_COLORS,
+    SPECTRA_6_MEASURED_COLORS,
+    compute_frame_hash,
+    render_calibrated_preview,
+)
 from paperboard.storage import StateStore
 
 SCENES = "/api/v1/scenes"
@@ -69,12 +74,25 @@ def test_scene_previews_use_cache_without_waking_display(tmp_path: Path) -> None
     app = create_app(AppConfig(), driver, cache, tmp_path / "state.db")
     client = TestClient(app)
     for scene in client.get(SCENES).json()["scenes"]:
-        response = client.get(f"{SCENES}/{scene['name']}/preview")
+        url = f"{SCENES}/{scene['name']}/preview"
+        response = client.get(url)
+        raw = client.get(url + "?raw=true")
+        assert raw.status_code == 200
+        assert raw.headers["cache-control"] == "no-store"
+        assert raw.headers["content-type"] == "image/png"
         assert response.status_code == 200
         assert response.headers["cache-control"] == "no-store"
         assert response.headers["content-type"] == "image/png"
         cache.collect_data.assert_called_with(tuple(scene["required_providers"]))
-        with Image.open(BytesIO(response.content)) as frame:
+        with (
+            Image.open(BytesIO(raw.content)) as frame,
+            Image.open(BytesIO(response.content)) as preview,
+        ):
+            assert raw.headers["x-paperboard-frame-hash"] == compute_frame_hash(frame)
+            assert response.headers["x-paperboard-frame-hash"] == compute_frame_hash(frame)
+            assert preview.copy() == render_calibrated_preview(frame)
+            inks = preview.getcolors(6)
+            assert inks and {color for _, color in inks} <= set(SPECTRA_6_MEASURED_COLORS)
             assert frame.size == (600, 400)
             colors = frame.getcolors(6)
             assert colors and {color for _, color in colors} <= set(SPECTRA_6_COLORS)

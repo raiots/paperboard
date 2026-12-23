@@ -13,16 +13,17 @@ import anyio
 from anyio.to_thread import run_sync
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.staticfiles import StaticFiles
+from PIL import Image
 from starlette.types import Scope
 
 from paperboard import __version__
-from paperboard.api.routes import control_routes
+from paperboard.api.routes import control_routes, frame_response, png_response
 from paperboard.config import AppConfig, load_config
 from paperboard.contracts import DisplayDriver, DisplayMode
 from paperboard.core.pipeline import DisplayResult
 from paperboard.drivers import create_display_driver
 from paperboard.providers import build_provider_registry
-from paperboard.renderer.palette import compute_frame_hash
+from paperboard.renderer.palette import prepare_frame
 from paperboard.scheduler import DisplayController, ProviderCache
 
 
@@ -107,7 +108,7 @@ def create_app(
     return app
 
 
-def _preview(control: DisplayController) -> Response:
+def _preview(control: DisplayController, raw: bool) -> Response:
     with control.lock:
         pipeline = control.pipeline
         snapshot = pipeline.snapshot()
@@ -121,16 +122,14 @@ def _preview(control: DisplayController) -> Response:
         if png is None or frame_hash is None:
             raise HTTPException(404, "No preview available")
         selected = control.scheduler.current()
-        if selected != control.last or control.pending:
-            image = control.render(selected)
-            stream = BytesIO()
-            image.save(stream, format="PNG")
-            png, frame_hash = stream.getvalue(), compute_frame_hash(image)
-        return Response(
-            content=png,
-            media_type="image/png",
-            headers={"Cache-Control": "no-store", "X-PaperBoard-Frame-Hash": frame_hash},
-        )
+        pending = control.render(selected) if selected != control.last or control.pending else None
+
+    if pending is not None:
+        return frame_response(prepare_frame(pending, control.driver.size), raw)
+    if raw:
+        return png_response(png, frame_hash)
+    with Image.open(BytesIO(png)) as frame:
+        return frame_response(frame, raw, frame_hash)
 
 
 def _register_status(app: FastAPI, control: DisplayController) -> None:
@@ -164,8 +163,8 @@ def _register_status(app: FastAPI, control: DisplayController) -> None:
         )
 
     @app.get("/api/v1/preview")
-    async def preview() -> Response:
-        return await run_sync(_preview, control)
+    async def preview(raw: bool = False) -> Response:
+        return await run_sync(_preview, control, raw)
 
     @app.post("/api/v1/refresh")
     async def refresh() -> DisplayResult:

@@ -145,7 +145,7 @@ Renderer 将场景及数据渲染成标准 RGB 图像，统一处理：
 - 图标和图片。
 - 布局。
 - 图像缩放与裁剪。
-- 六色量化。
+- 六色量化。全彩图按面板实测色选墨并可选 Floyd–Steinberg 抖动，已符合六色信号的画面直接保留。驱动、虚拟屏文件、去重与预览响应头 `X-PaperBoard-Frame-Hash` 均使用标准信号帧。网页预览按墨色索引还原实测 RGB，实际观感受环境光影响。
 - Dithering 混色。
 
 第一版优先使用 Pillow，后续根据需求扩展 HTML Renderer。
@@ -263,7 +263,8 @@ schedule:
 | Method | Endpoint | Description |
 | --- | --- | --- |
 | GET | `/api/v1/status` | 系统运行状态 |
-| GET | `/api/v1/preview` | 当前显示画面 |
+| GET | `/api/v1/preview` | 当前画面（有待刷新内容时预览待显示帧），默认使用面板实测色，`?raw=true` 返回标准信号色 PNG |
+| GET | `/api/v1/scenes/{scene_name}/preview` | 使用缓存数据预览场景，支持相同的 `raw` 参数，不触发刷屏 |
 | GET | `/api/v1/scenes` | 可用场景 |
 | GET | `/api/v1/providers` | 数据源状态 |
 | GET | `/api/v1/config` | 获取非敏感配置 |
