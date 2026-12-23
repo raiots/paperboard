@@ -7,7 +7,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw
 
-from paperboard.renderer.fonts import BLACK, BLUE, GREEN, WHITE, YELLOW, Ink, load_font
+from paperboard.renderer.fonts import BLACK, BLUE, GREEN, WHITE, YELLOW, Ink, bold_width, label
 from paperboard.renderer.palette import prepare_frame
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -53,13 +53,11 @@ def _landscape(night: bool) -> Image.Image:
 
 def _badge(image: Image.Image, prompt: str, ink: Ink) -> None:
     draw = ImageDraw.Draw(image)
-    draw.fontmode = "1"
-    font = load_font(22, bold=True)
-    left, top, right, bottom = draw.textbbox((0, 0), prompt, font)
-    width = right - left
-    draw.rounded_rectangle((22, 20, 82 + width, 68), 24, WHITE, BLACK, 2)
+    width = bold_width(draw, prompt, 22)
+    right = 82 + width
+    draw.rounded_rectangle((22, 20, right, 68), 24, WHITE, BLACK, 2)
     draw.ellipse((39, 37, 53, 51), ink, BLACK)
-    draw.text((64 - left, 44 - (top + bottom) // 2), prompt, BLACK, font)
+    label(draw, (54 + right) // 2, 44, width, prompt, 22, True, center=True)
 
 
 class BreakScene:

@@ -15,6 +15,7 @@ from paperboard.renderer.fonts import (
     YELLOW,
     Draw,
     Ink,
+    bold_width,
     label,
     load_font,
     paper,
@@ -51,19 +52,18 @@ def _hour(clock: Fields) -> int | None:
 
 
 def _fit(d: Draw, text: str, width: int, size: int) -> int:
-    while size > 12 and d.textlength(text, load_font(size, True, not text.isascii())) > width:
+    while size > 12 and bold_width(d, text, size) > width:
         size -= 1
     return size
 
 
 def _pill(d: Draw, end: int, y: int, text: str, bg: Ink, ink: Ink, size: int = 17) -> None:
     size = _fit(d, text, 130, size)
-    font = load_font(size, True, not text.isascii())
-    width = min(round(d.textlength(text, font)) + 2, 132)
+    width = min(bold_width(d, text, size) + 2, 132)
     r = max(14, size)
     x = end - width - 24
     d.rounded_rectangle((x, y - r, end, y + r), r, bg, BLACK, 2)
-    label(d, x + 12, y, width, text, size, True, ink)
+    label(d, (x + end) // 2, y, width, text, size, True, ink, center=True)
 
 
 def _header(d: Draw, clock: Fields, lab: Fields, hour: int | None) -> None:
@@ -76,7 +76,7 @@ def _header(d: Draw, clock: Fields, lab: Fields, hour: int | None) -> None:
     date = clock.get("date_cn") or clock.get("date") or "PaperBoard"
     size = _fit(d, date, 152, 38 if clock.get("date_cn") else 27)
     label(d, 73, 40, 152, date, size, True)
-    width = min(152, round(d.textlength(date, load_font(size, True, not date.isascii()))))
+    width = min(152, bold_width(d, date, size))
     day = clock.get("weekday_cn") or clock.get("weekday") or ""
     space = 214 - width
     label(d, 85 + width, 42, space, day, _fit(d, day, space, 20), True)
@@ -124,7 +124,7 @@ def _desk(image: Image.Image, d: Draw, kind: str, night: bool) -> None:
     d.rounded_rectangle((151, 312, 244, 350), 18, WHITE, BLACK, 2)
     d.line([(153, 334), (143, 345), (160, 344)], BLACK, 2)
     d.polygon([(159, 331), (147, 343), (165, 342)], WHITE)
-    label(d, 198 - len(message) * 9, 331, 77, message, 18, True)
+    label(d, 198, 331, 77, message, 18, True, center=True)
 
 
 def _task(d: Draw, y: int, task: Fields) -> None:
@@ -146,7 +146,7 @@ def _task(d: Draw, y: int, task: Fields) -> None:
 
 def _tasks(d: Draw, source: Fields) -> None:
     d.line((267, 97, 267, 379), BLACK, 2)
-    label(d, 290, 106, 120, "UP NEXT", _fit(d, "UP NEXT", 120, 23), True)
+    label(d, 290, 106, 120, "UP NEXT", _fit(d, "UP NEXT", 120, 22), True)
     rows = open_tasks(source)
     total = source.get("total_open", len(rows))
     late = source.get("overdue_count") or 0
@@ -158,9 +158,7 @@ def _tasks(d: Draw, source: Fields) -> None:
     elif not total and not rows:
         d.ellipse((408, 191, 458, 241), GREEN, BLACK, 3)
         d.line([(419, 215), (429, 225), (447, 206)], BLACK, 5)
-        text = "All caught up!"
-        width = round(d.textlength(text, load_font(25, True, False)))
-        label(d, 433 - width // 2, 269, width + 2, text, 25, True)
+        label(d, 433, 269, 280, "All caught up!", 25, True, center=True)
     for i, task in enumerate(rows[:4]):
         _task(d, 156 + 63 * i, task)
 

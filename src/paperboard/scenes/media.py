@@ -63,7 +63,6 @@ class PhotoScene:
                     image = prepare_frame(ImageOps.exif_transpose(original), (600, 400), fit)
                 if caption := request.get("caption"):
                     draw = ImageDraw.Draw(image)
-                    draw.fontmode = "1"
                     draw.rectangle((0, 348, 599, 399), WHITE)
                     label(draw, 26, 374, 548, caption, 20, True)
                 return image.resize(size, Image.Resampling.NEAREST)

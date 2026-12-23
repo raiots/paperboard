@@ -2,6 +2,7 @@
 
 import re
 from functools import lru_cache
+from math import ceil
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
@@ -14,6 +15,8 @@ type Ink = tuple[int, int, int]
 type Draw = ImageDraw.ImageDraw
 _MAC = Path("/System/Library/Fonts")
 _LINUX = Path("/usr/share/fonts")
+_WENKAI = "LXGWWenKaiScreen.ttf"
+_BUNDLED = Path(__file__).resolve().parents[3] / "assets/fonts" / _WENKAI
 
 
 @lru_cache
@@ -24,6 +27,15 @@ def _pingfang() -> Path:
 
 @lru_cache(maxsize=96)
 def load_font(size: int, bold: bool = False, cjk: bool = True) -> Font:
+    local = Path.home() / ".local/share/fonts"
+    wenkai = [
+        (_BUNDLED, 0),
+        (_LINUX / "truetype/lxgw-wenkai" / _WENKAI, 0),
+        (local / _WENKAI, 0),
+        (local / "lxgw-wenkai" / _WENKAI, 0),
+        (_LINUX / "truetype/lxgw-wenkai/LXGWWenKai-Regular.ttf", 0),
+        (local / "LXGWWenKai-Regular.ttf", 0),
+    ]
     weight = "Bold" if bold else "Regular"
     sans = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
     latin = [
@@ -40,7 +52,7 @@ def load_font(size: int, bold: bool = False, cjk: bool = True) -> Font:
         (_MAC / "STHeiti Medium.ttc", 1),
         (_LINUX / "truetype/droid/DroidSansFallbackFull.ttf", 0),
     ]
-    for path, face in mixed + latin if cjk else latin + mixed:
+    for path, face in wenkai + (mixed + latin if cjk else latin + mixed):
         if path.is_file():
             try:
                 return ImageFont.truetype(path, size, index=face)
@@ -99,8 +111,51 @@ def wrap_text(draw: Draw, text: str, font: Font, max_width: int, max_lines: int)
 def paper() -> tuple[Image.Image, Draw]:
     image = Image.new("RGB", (600, 400), WHITE)
     draw = ImageDraw.Draw(image)
-    draw.fontmode = "1"
     return image, draw
+
+
+@lru_cache(maxsize=96)
+def _double(font: Font, size: int) -> Font:
+    if isinstance(font, ImageFont.FreeTypeFont):
+        return font.font_variant(size=2 * size)
+    return ImageFont.load_default(2 * size)
+
+
+def _stroke(size: int, text: str) -> int:
+    # Full stroke expansion closes tight cap pairs such as XT.
+    if size <= 24 and text.isascii() and text.isupper():
+        return 0
+    return int(size >= 18) + int(size >= 48)
+
+
+def bold_width(draw: Draw, text: str, size: int) -> int:
+    """Measure with the same supersampled face and stroke budget used by label."""
+    font = load_font(2 * size, True, not text.isascii())
+    left, _, right, _ = draw.textbbox((0, 0), text, font)
+    return ceil(max(right - left, draw.textlength(text, font)) / 2) + _stroke(size, text)
+
+
+def _threshold(line: str, size: int, bold: bool) -> int:
+    if not bold:
+        return 120 if line.isupper() else 110
+    if size < 18:
+        return 66 if line.isascii() else 94
+    if not _stroke(size, line):
+        return 90
+    # Dense CJK counters need less expansion at small display sizes.
+    return 162 if size <= 24 and not line.isascii() else 120
+
+
+def _mask(line: str, font: Font, stroke: int, threshold: int) -> Image.Image:
+    left, top, right, bottom = font.getbbox(line, stroke_width=stroke)
+    # Keep an even canvas and room for the Lanczos filter around the glyphs.
+    size = (ceil((right - left) / 2) + 6, ceil((bottom - top) / 2) + 6)
+    gray = Image.new("L", (size[0] * 2, size[1] * 2))
+    pen = ImageDraw.Draw(gray)
+    pen.fontmode = "L"
+    pen.text((6 - left, 6 - top), line, 255, font, stroke_width=stroke)
+    coverage = gray.resize(size, Image.Resampling.LANCZOS)
+    return coverage.point(lambda v: 255 if v >= threshold else 0, "1")
 
 
 def label(
@@ -114,14 +169,22 @@ def label(
     ink: Ink = BLACK,
     *,
     right: bool = False,
+    center: bool = False,
     font: Font | None = None,
 ) -> None:
     """Align the visible ink vertically, independent of font ascent and bearings."""
     value = str(text)[:4096]
-    font = font or load_font(size, bold, not value.isascii())
-    line = truncate_text(draw, value, font, width)
-    lft, top, rgt, bottom = draw.textbbox((0, 0), line, font)
-    draw.text((x - (rgt if right else lft), y - (top + bottom) // 2), line, ink, font)
+    face = _double(font, size) if font else load_font(2 * size, bold, not value.isascii())
+    stroke = _stroke(size, value) if bold else 0
+    line = truncate_text(draw, value, face, 2 * (width - stroke))
+    if not line:
+        return
+    threshold = _threshold(line, size, bold)
+    mask = _mask(line, face, stroke, threshold - (12 if ink == WHITE else 0))
+    if bounds := mask.getbbox():
+        x0, y0, x1, y1 = bounds
+        anchor = (x0 + x1) // 2 if center else x1 if right else x0
+        draw._image.paste(ink, (x - anchor, y - (y0 + y1) // 2), mask)
 
 
 def swatch(draw: Draw, left: int, top: int) -> None:

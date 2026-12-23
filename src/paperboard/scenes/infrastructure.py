@@ -51,7 +51,7 @@ class InfrastructureScene:
             y = 158 + i * 49
             up = str(host.get("status")).lower() in ("up", "online")
             draw.rectangle((26, y - 11, 78, y + 11), GREEN if up else RED)
-            label(draw, 30, y, 46, "UP" if up else "DOWN", 13, True)
+            label(draw, 52, y, 48, "UP" if up else "DOWN", 13, True, center=True)
             label(draw, 88, y, 130, host.get("name") or "Unnamed", 18, True)
             for j, key in enumerate(("cpu_pct", "mem_pct", "disk_pct")):
                 _meter(draw, 231 + j * 99, y, host.get(key))
