@@ -27,3 +27,8 @@ output/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Local typefaces installed outside Git
+assets/fonts/*.ttf
+assets/fonts/*.otf
+assets/fonts/*.ttc

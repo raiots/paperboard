@@ -3,6 +3,7 @@
 import ast
 import json
 import re
+import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -12,6 +13,15 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MAX_SOURCE_LINES = 200
 HARDWARE_MODULES = {"spidev", "gpiod"}
 EXTERNAL_ASSET_PATTERN = re.compile(r"""(?:https?:)?//[^\s"'()]+""", re.IGNORECASE)
+
+
+def test_font_binaries_are_not_tracked() -> None:
+    if not (PROJECT_ROOT / ".git").exists():
+        return  # The ROCK 3C rsync copy has no Git metadata.
+    files = subprocess.check_output(["git", "ls-files", "-z"], cwd=PROJECT_ROOT)
+    assert not [
+        name for name in files.split(b"\0") if name.lower().endswith((b".ttf", b".otf", b".ttc"))
+    ]
 
 
 def test_python_source_files_stay_within_line_budget() -> None:
