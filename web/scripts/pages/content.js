@@ -99,12 +99,15 @@ function editor(output, signal) {
   const options = el("div", "pair", field("Fit", fit),
     el("label", "check", dither, "Floyd–Steinberg dithering"));
   const fields = stack(row(note("Spectra 6 · 600 × 400"), el("span", "inks")), zone, options, sliders);
-  let image, pending;
+  let image, pending, indices;
 
   function draw() {
     cancelAnimationFrame(pending);
+    pending = undefined;
     if (!image) return;
-    paint(canvas, image, { fit: fit.value, x: x.value / 100, y: y.value / 100, dither: dither.checked });
+    indices = paint(canvas, image, {
+      fit: fit.value, x: x.value / 100, y: y.value / 100, dither: dither.checked,
+    });
   }
 
   function preview() {
@@ -124,8 +127,8 @@ function editor(output, signal) {
   signal.addEventListener("abort", () => { cancelAnimationFrame(pending); image?.close(); });
   return { fields, exportImage() {
     if (!image) throw new Error("Choose an image first.");
-    draw();
-    return png(canvas);
+    if (pending !== undefined) draw();
+    return png(canvas, indices);
   } };
 }
 

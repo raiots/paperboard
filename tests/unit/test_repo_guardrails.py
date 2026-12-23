@@ -1,9 +1,12 @@
 """Mechanical architecture guardrails derived from AGENTS.md."""
 
 import ast
+import json
 import re
 from html.parser import HTMLParser
 from pathlib import Path
+
+from paperboard.renderer.palette import SPECTRA_6_COLORS, SPECTRA_6_MEASURED_COLORS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 MAX_SOURCE_LINES = 200
@@ -63,6 +66,17 @@ def test_web_styles_and_scripts_have_no_external_urls() -> None:
             offenders.append(f"{path.relative_to(PROJECT_ROOT)}: {match}")
 
     assert offenders == []
+
+
+def test_canvas_ink_indices_match_renderer_palettes() -> None:
+    source = (PROJECT_ROOT / "web/scripts/utils/spectra6.js").read_text(encoding="utf-8")
+    for name, inks in (
+        ("CANONICAL_PALETTE", SPECTRA_6_COLORS),
+        ("MEASURED_PALETTE", SPECTRA_6_MEASURED_COLORS),
+    ):
+        declaration = re.search(rf"const {name}\s*=\s*(\[.*?\]);", source, re.DOTALL)
+        assert declaration, name
+        assert json.loads(declaration[1]) == [list(ink) for ink in inks], name
 
 
 def test_web_scripts_do_not_use_innerhtml() -> None:
