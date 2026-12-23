@@ -144,3 +144,58 @@ def test_overview_heading_has_six_separate_letters() -> None:
     heading = ImageChops.invert(frame.crop((285, 85, 411, 125)))
     columns, _ = heading.getprojection()
     assert bytes(columns).count(b"\x00\x01") == 6
+
+
+def test_bitmap_fallback_without_freetype(monkeypatch: pytest.MonkeyPatch) -> None:
+    from PIL import ImageFont
+
+    bitmap = ImageFont.load_default_imagefont()
+    assert not isinstance(bitmap, ImageFont.FreeTypeFont)
+
+    def no_freetype(*args: object, **kwargs: object) -> object:
+        raise ImportError("The _imagingft C module is not installed")
+
+    def default_without_size(size: float | None = None) -> ImageFont.ImageFont:
+        if size is not None:
+            raise ImportError("The _imagingft C module is not installed")
+        return bitmap
+
+    monkeypatch.setattr(ImageFont, "truetype", no_freetype)
+    monkeypatch.setattr(ImageFont, "load_default", default_without_size)
+    fonts.load_font.cache_clear()
+    fonts._render_face.cache_clear()
+    try:
+        frame, draw = paper()
+        loaded = fonts.load_font(20, True, True)
+        assert loaded is bitmap
+        assert fonts.bold_width(draw, "PaperBoard", 20) > 0
+        assert fonts.wrap_text(draw, "PaperBoard fallback test", loaded, 80, 3)
+        label(draw, 300, 100, 200, "PaperBoard", 20, True, center=True, font=bitmap)
+        assert ImageChops.invert(frame).getbbox() is not None
+    finally:
+        fonts.load_font.cache_clear()
+        fonts._render_face.cache_clear()
+
+
+def test_wrapped_non_final_lines_never_retruncate_in_label(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    frame, draw = paper()
+    font = fonts.load_font(20, False, True)
+    text = "完成师兄仓库的 CI 配置与实验指标整理测试边界宽度 " * 4
+    lines = fonts.wrap_text(draw, text, font, 173, 4)
+    assert len(lines) >= 2
+    drawn: list[str] = []
+    original = fonts.truncate_text
+
+    def record(d: fonts.Draw, value: str, f: fonts.Font, max_width: int) -> str:
+        out = original(d, value, f, max_width)
+        drawn.append(out)
+        return out
+
+    monkeypatch.setattr(fonts, "truncate_text", record)
+    for idx, line in enumerate(lines[:-1]):
+        label(draw, 20, 40 + idx * 25, 173, line, 20, font=font)
+    assert drawn == lines[:-1]
+    assert all(not line.endswith("…") for line in drawn)
+    assert frame.getcolors(6) is not None
